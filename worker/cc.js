@@ -2,7 +2,7 @@
 // the owner watches and controls them from the dashboard (web/).
 //
 //   GET  /                       dashboard            owner (situs.id Google sign-in + OWNER_EMAILS); else to the sign-in page
-//   GET  /app.js, /style.css     dashboard files      owner
+//   GET  /app.js, /style.css, /shell.js   dashboard files (shell.js: the sidebar on every page)   owner
 //   GET  /behavior               "Am I brain rot?" page (behavior.js scores one PC's activity in the browser)   owner
 //   GET  /api/devices            all devices          owner
 //   GET  /api/behavior?device=&days=   one PC's activity and tracks over the last 1-30 days (default: latest PC, 7)   owner
@@ -20,6 +20,7 @@ import PAGE from "./index.html";
 import APP_JS from "./app.js.txt";
 import BEHAVIOR_PAGE from "./behavior.html";
 import BEHAVIOR_JS from "./behavior.js.txt";
+import SHELL_JS from "./shell.js.txt";
 import STYLE from "./style.css.txt";
 import AGENT from "./cc-agent.ps1.txt";
 import WSL_STATUS from "./wsl-status.sh.txt";
@@ -34,7 +35,7 @@ const HISTORY_EVERY = 60;        // one history row a minute per device
 const KEEP_SECONDS = 86400;      // history and commands are kept 24 hours
 const ROBLOX_SESSION_GAP = 300;  // the same game reported again within 5 minutes is one session
 const ACTIVITY_GAP = 120;        // the same app/tab/game reported again within 2 minutes is one stretch
-const ACTIVITY_SHOWN = 30;       // stretches per device the dashboard receives
+const ACTIVITY_SHOWN = 60;       // stretches per device the dashboard receives (enough for 8 apps and 8 browser tabs)
 const MEDIA_SHOWN = 15;          // tracks per device the dashboard receives
 const BEHAVIOR_MAX_DAYS = 30;    // the brain rot page looks back at most this far
 const BEHAVIOR_MAX_ROWS = 50000; // activity stretches it receives at most
@@ -83,7 +84,8 @@ const SECURITY = {
   "Referrer-Policy": "same-origin",
   "Cache-Control": "no-store",
 };
-const CSP = "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+const CSP = "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+  "font-src https://fonts.gstatic.com; img-src 'self' data:; " +
   "connect-src 'self' https://auth.situs.id; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...SECURITY, "Content-Type": "application/json; charset=utf-8" } });
 const text = (body, type, status = 200, extra = {}) => new Response(body, { status, headers: { ...SECURITY, "Content-Type": type, ...extra } });
@@ -130,8 +132,9 @@ export default {
         if (path === "/app.js") return text(APP_JS, "text/javascript; charset=utf-8");
         if (path === "/style.css") return text(STYLE, "text/css; charset=utf-8");
         if (path === "/behavior.js") return text(BEHAVIOR_JS, "text/javascript; charset=utf-8");
+        if (path === "/shell.js") return text(SHELL_JS, "text/javascript; charset=utf-8");
         if (path === "/api/devices") return await devices(env, who.user);
-        if (path === "/api/behavior") return await behavior(env, url);
+        if (path === "/api/behavior") return await behavior(env, url, who.user);
       }
       if (method === "POST" && path.startsWith("/api/")) {
         // Only the dashboard itself may change things: right Origin and a JSON body (no cross-site form posts).
@@ -344,7 +347,7 @@ async function devices(env, user) {
   return json({ now: t, me: { email: user.email, name: user.name, picture: user.picture }, devices: out });
 }
 // ---- the brain rot page: one PC's raw activity stretches and tracks; behavior.js classifies and scores them
-async function behavior(env, url) {
+async function behavior(env, url, user) {
   const db = env.DB;
   const t = now();
   const days = Math.min(BEHAVIOR_MAX_DAYS, Math.max(1, Math.floor(Number(url.searchParams.get("days")) || 7)));
@@ -359,7 +362,7 @@ async function behavior(env, url) {
     db.prepare("SELECT ts, title, artist, app FROM media_history WHERE device = ? AND ts >= ? ORDER BY ts LIMIT 5000").bind(device, since),
   ]) : [{ results: [] }, { results: [] }];
   return json({
-    now: t, days, since, device,
+    now: t, days, since, device, me: { email: user.email },
     devices: devs.map((d) => ({ id: d.id, name: d.name, online: t - d.last_seen <= ONLINE_SECONDS })),
     truncated: acts.results.length > BEHAVIOR_MAX_ROWS,
     // Arrays, not objects: a month of stretches is thousands of rows.

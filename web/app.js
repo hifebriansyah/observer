@@ -2,9 +2,11 @@
 const API = 'api'; // relative: /api on cc.situs.id, /for-fun/cc/api on local Apache
 window.CC_LOCAL = true; // the Worker only serves this page to the owner
 const POLL_MS = 5000;
-let setup = null;
+const MAX_ITEMS = 8;  // newest items shown per list on a card
+const BROWSER_APPS = new Set(['Chrome', 'Edge', 'Firefox', 'Brave', 'Opera', 'Vivaldi']); // the names the Worker gives browser stretches
 let devicesById = {};
 let fastUntil = 0;   // poll every second for a while after sending a command
+let hover = null;    // the chart under the mouse, so a redraw keeps its crosshair
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -29,114 +31,185 @@ function ago(ts, now) {
   if (s < 60) return `${s}s ago`;
   return `${duration(s)} ago`;
 }
-function osIcon(os = '') {
-  os = os.toLowerCase();
-  if (os.includes('mac')) return 'laptop';
-  if (os.includes('windows')) return 'monitor';
-  if (os.includes('linux')) return 'server';
-  return 'cpu';
-}
+const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+// "Windows 10 Pro (10.0.19045)" -> "Windows 10 Pro": the build number in brackets is not shown.
+const osName = (os) => String(os || '').replace(/\s*\([\d.]+\)\s*$/, '');
 function level(p) { return p >= 90 ? 'bad' : p >= 75 ? 'warn' : ''; }
 
-function meter(label, pct, detail, invert = false) {
+function meter(ic, label, pct, detail, opts = {}) {
   if (pct == null || isNaN(pct)) return '';
   pct = Math.max(0, Math.min(100, pct));
-  return `<div class="meter"><div class="lbl"><span>${esc(label)}</span><span>${esc(detail ?? Math.round(pct) + '%')}</span></div>
-    <div class="bar"><div class="fill ${level(invert ? 100 - pct : pct)}" style="width:${pct}%"></div></div></div>`;
+  const lv = level(opts.invert ? 100 - pct : pct);
+  return `<div class="meter ${lv === 'bad' ? 'bad' : ''}"${opts.title ? ` title="${esc(opts.title)}"` : ''}>
+    <div class="lbl"><span>${icon(ic)}${esc(label)}</span><span>${esc(detail ?? Math.round(pct) + '%')}</span></div>
+    <div class="bar"><div class="fill ${lv}" style="width:${pct}%"></div></div></div>`;
 }
 
-function spark(history) {
-  const pts = (history || []).filter((h) => h.cpu != null);
+// Last hour: two small charts, each on its own scale (load in %, temperature in °C).
+// Colors follow the part (CPU blue, memory orange, GPU aqua) and were checked for color blindness on the cream card.
+const SERIES = {
+  load: { min: 0, max: 100, unit: '%', lines: [['cpu', 'CPU', '#257de0'], ['mem', 'Memory', '#f47230']] },
+  temp: { min: 20, max: 100, unit: '°C', lines: [['temp', 'CPU', '#257de0'], ['gpu_temp', 'GPU', '#00b894']] },
+};
+const W = 300, H = 52;
+function chart(d, kind) {
+  const s = SERIES[kind];
+  const pts = (d.history || []).filter((p) => s.lines.some(([k]) => p[k] != null));
   if (pts.length < 2) return '';
-  const w = 300, h = 36;
-  const t0 = pts[0].ts, t1 = pts[pts.length - 1].ts || t0 + 1;
-  const line = (key) => pts.filter((p) => p[key] != null).map((p) =>
-    `${((p.ts - t0) / Math.max(1, t1 - t0) * w).toFixed(1)},${(h - (p[key] / 100) * (h - 2) - 1).toFixed(1)}`).join(' ');
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="CPU and memory, last hour">
-    <polyline fill="none" stroke="#58a6ff" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${line('cpu')}"/>
-    <polyline fill="none" stroke="#d29922" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${line('mem')}"/>
-    <polyline fill="none" stroke="#f85149" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${line('temp')}"/>
-    <polyline fill="none" stroke="#bc8cff" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${line('gpu_temp')}"/></svg>
-    <div class="small muted">last hour · <span style="color:#58a6ff">CPU %</span> · <span style="color:#d29922">memory %</span>${pts.some((p) => p.temp != null) ? ' · <span style="color:#f85149">CPU °C</span>' : ''}${pts.some((p) => p.gpu_temp != null) ? ' · <span style="color:#bc8cff">GPU °C</span>' : ''}</div>`;
+  const lines = s.lines.filter(([k]) => pts.some((p) => p[k] != null));
+  const t0 = pts[0].ts, t1 = pts[pts.length - 1].ts;
+  const x = (ts) => ((ts - t0) / Math.max(1, t1 - t0) * W).toFixed(1);
+  const y = (v) => (H - 1 - (Math.min(s.max, Math.max(s.min, v)) - s.min) / (s.max - s.min) * (H - 2)).toFixed(1);
+  const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(1)}" y2="${(H * f).toFixed(1)}" stroke="#cfc5b6" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>`).join('');
+  const paths = lines.map(([k, , c]) => `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" points="${
+    pts.filter((p) => p[k] != null).map((p) => `${x(p.ts)},${y(p[k])}`).join(' ')}"/>`).join('');
+  const legend = lines.map(([, name, c]) => `<span><i style="border-color:${c}"></i>${name}</span>`).join('');
+  const title = kind === 'load' ? 'Load %' : 'Temperature °C';
+  return `<div><div class="chart-h"><span>${title}</span><span class="legend">${legend}</span></div>
+    <svg class="spark" data-id="${esc(d.id)}" data-kind="${kind}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"
+      aria-label="${title}, last hour: ${lines.map(([k, name]) => `${name} now ${Math.round(pts.filter((p) => p[k] != null).pop()[k])}${s.unit}`).join(', ')}">
+      ${grid}<line x1="0" x2="${W}" y1="${H - 0.5}" y2="${H - 0.5}" stroke="#cfc5b6" vector-effect="non-scaling-stroke"/>${paths}
+      <line class="xh" x1="0" x2="0" y1="0" y2="${H}" stroke="#5f584c" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/></svg></div>`;
+}
+
+const tip = document.getElementById('tip');
+function showHover(svg, cx, cy) {
+  const d = devicesById[svg.dataset.id];
+  const s = SERIES[svg.dataset.kind];
+  const pts = (d?.history || []).filter((p) => s.lines.some(([k]) => p[k] != null));
+  if (pts.length < 2) return;
+  const box = svg.getBoundingClientRect();
+  const f = Math.max(0, Math.min(1, (cx - box.left) / box.width));
+  const t0 = pts[0].ts, t1 = pts[pts.length - 1].ts;
+  const want = t0 + f * (t1 - t0);
+  const p = pts.reduce((a, q) => (Math.abs(q.ts - want) < Math.abs(a.ts - want) ? q : a));
+  const xh = svg.querySelector('.xh');
+  const px = ((p.ts - t0) / Math.max(1, t1 - t0) * W).toFixed(1);
+  xh.setAttribute('x1', px); xh.setAttribute('x2', px); xh.setAttribute('visibility', 'visible');
+  tip.textContent = `${clock(p.ts)}\n` + s.lines.filter(([k]) => p[k] != null).map(([k, name]) => `${name} ${Math.round(p[k])}${s.unit}`).join(' · ');
+  tip.classList.remove('hidden');
+  const tw = tip.offsetWidth;
+  tip.style.left = `${Math.min(window.innerWidth - tw - 8, cx + 12)}px`;
+  tip.style.top = `${cy + 14}px`;
+}
+function hideHover() {
+  hover = null;
+  tip.classList.add('hidden');
+  document.querySelectorAll('.spark .xh').forEach((l) => l.setAttribute('visibility', 'hidden'));
 }
 
 function card(d, now) {
   const r = d.report || {};
+  const ctl = window.CC_LOCAL && d.online;
   const memPct = r.mem?.total ? 100 * r.mem.used / r.mem.total : null;
-  const disks = (r.disks || []).map((k) => meter(`Disk ${k.name}`, 100 * k.used / k.total, `${bytes(k.total - k.used)} free`)).join('');
+  const disks = (r.disks || []).map((k) => meter('hard-drive', `Disk ${k.name}`, 100 * k.used / k.total, `${bytes(k.total - k.used)} free`)).join('');
   const zones = (r.temps || []);
   const live = zones.filter((z) => z.live);
   const hot = (live.length ? live : zones).reduce((a, z) => (!a || z.c > a.c ? z : a), null);
-  const temp = hot ? meter('CPU temp', hot.c, `${Math.round(hot.c)}°C`) : '';
-  const gpus = (r.gpus || []).map((g) =>
-    meter(`GPU temp (${g.name})`, g.temp, `${Math.round(g.temp)}°C`) +
-    meter(`GPU load (${g.name})`, g.util, `${Math.round(g.util)}%${g.mem?.total ? ` · ${bytes(g.mem.used)}` : ''}`)).join('');
-  const bat = r.battery ? meter(`Battery${r.battery.charging ? ' (charging)' : r.battery.ac ? ' (plugged in)' : ''}`, r.battery.pct, null, true) : '';
+  const temp = hot ? meter('thermometer', 'CPU temp', hot.c, `${Math.round(hot.c)}°C`) : '';
+  const gpus = (r.gpus || []).map((g) => g.temp != null
+    ? meter('gpu', `GPU${g.util != null ? ` · ${Math.round(g.util)}%` : ''}`, g.temp, `${Math.round(g.temp)}°C`,
+      { title: `${g.name}: ${Math.round(g.util ?? 0)}% load${g.mem?.total ? `, ${bytes(g.mem.used)} of ${bytes(g.mem.total)} memory` : ''}` })
+    : meter('gpu', 'GPU load', g.util, null, { title: g.name })).join('');
+  const bat = r.battery ? meter(r.battery.charging ? 'battery-charging' : 'battery', `Battery${r.battery.charging ? ' (charging)' : r.battery.ac ? ' (plugged in)' : ''}`, r.battery.pct, null, { invert: true }) : '';
+  const charts = chart(d, 'load') + chart(d, 'temp');
+  const stats = `<section class="box">
+    <div class="part"><h3>Computer stats</h3><div class="meters">${meter('cpu', 'CPU', r.cpu)}${meter('memory-stick', 'Memory', memPct, r.mem ? `${bytes(r.mem.used)} / ${bytes(r.mem.total)}` : null)}${temp}${gpus}${disks}${bat}</div></div>
+    ${charts ? `<div class="part"><h3>Last hour</h3><div class="charts">${charts}</div></div>` : ''}</section>`;
 
-  const focus = r.focus?.app
-    ? `<div class="row">${icon('app-window')}<span class="v">Focused: <b>${esc(r.focus.app)}</b>${r.focus.title ? ` — ${esc(r.focus.title)}` : ''}</span></div>` : '';
-  const ctl = window.CC_LOCAL && d.online;
+  // Media now playing, with controls, and the recent tracks.
   const m = r.media;
-  const mediaBtns = ctl && m?.title ? `<span class="media-btns">
-      <button class="icon-btn" data-act="media" data-arg="previous" data-id="${esc(d.id)}" title="Previous">${icon('skip-back')}</button>
-      <button class="icon-btn" data-act="media" data-arg="playpause" data-id="${esc(d.id)}" title="${m.playing ? 'Pause' : 'Play'}">${icon(m.playing ? 'pause' : 'play')}</button>
-      <button class="icon-btn" data-act="media" data-arg="next" data-id="${esc(d.id)}" title="Next">${icon('skip-forward')}</button></span>` : '';
-  const media = m?.title
-    ? `<div class="row ${m.playing ? 'playing' : ''}">${icon(m.playing ? 'circle-play' : 'circle-pause')}<span class="v"><b>${esc(m.title)}</b>${m.artist ? ` · ${esc(m.artist)}` : ''}${m.app ? ` <span class="muted">(${esc(m.app)})</span>` : ''}</span>${mediaBtns}</div>`
-    : `<div class="row">${icon('music')}<span class="v muted">Nothing playing</span></div>`;
+  const dis = ctl ? '' : ' disabled';
+  const mediaNow = m?.title
+    ? `<div class="now-row"><div><span class="t"><b>${esc(m.title)}</b>${m.artist ? ` · ${esc(m.artist)}` : ''}</span>${m.app ? `<span class="a">${esc(m.app)}${m.playing ? '' : ' · paused'}</span>` : ''}</div>
+      <div class="mbtns">
+        <button class="mbtn" data-act="media" data-arg="previous" data-id="${esc(d.id)}" aria-label="Previous track" title="Previous"${dis}>${icon('skip-back')}</button>
+        <button class="mbtn main" data-act="media" data-arg="playpause" data-id="${esc(d.id)}" aria-label="${m.playing ? 'Pause' : 'Play'}" title="${m.playing ? 'Pause' : 'Play'}"${dis}>${icon(m.playing ? 'pause' : 'play')}</button>
+        <button class="mbtn" data-act="media" data-arg="next" data-id="${esc(d.id)}" aria-label="Next track" title="Next"${dis}>${icon('skip-forward')}</button></div></div>`
+    : '<p class="none">Nothing playing</p>';
+  const tracks = (d.media_history || []).slice(0, MAX_ITEMS);
+  const media = `<section class="box"><div class="part"><h3>Media</h3>${mediaNow}</div>
+    ${tracks.length ? `<div class="part"><h3>Recent media</h3><ul class="list">${tracks.map((x) =>
+      `<li class="li"><span class="v" title="${esc([x.title, x.artist, x.app].filter(Boolean).join(' · '))}">${esc(x.title)}${x.artist ? ` · ${esc(x.artist)}` : ''}${x.app ? ` <span class="muted">(${esc(x.app)})</span>` : ''}</span><span class="r">${ago(x.ts, now)}</span></li>`).join('')}</ul></div>` : ''}</section>`;
 
-  const tracks = d.media_history || [];
-  const mediaLog = tracks.length ? `<div class="section"><h3>${icon('music')}Recently played</h3><div class="activity">${
-    tracks.map((x) => `<div class="act"><span class="v"><b>${esc(x.title)}</b>${x.artist ? ` · ${esc(x.artist)}` : ''}${x.app ? ` <span class="muted">(${esc(x.app)})</span>` : ''}</span><span class="muted">${ago(x.ts, now)}</span></div>`).join('')}</div></div>` : '';
-
-  const stretches = d.activity || [];
-  const usageLog = stretches.length ? `<div class="section"><h3>${icon('monitor')}What they used</h3><div class="activity">${
-    stretches.map((x, i) => {
-      const label = x.app === 'Roblox' ? (x.place_id ? `Roblox game: ${x.name || 'Game ' + x.place_id}` : 'Roblox') : x.detail ? `${x.app}: ${x.detail}` : x.app;
-      const live = i === 0 && now - x.last_seen < 60;
-      const link = /^https?:\/\//.test(x.url || '') ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="${esc(x.url)}">${esc(label)}</a>` : esc(label);
-      return `<div class="act"><span class="v"><b>${link}</b> <span class="muted">${live ? '· now' : '· ' + (x.last_seen - x.started < 60 ? Math.max(10, x.last_seen - x.started) + 's' : duration(x.last_seen - x.started))}</span></span><span class="muted">${ago(x.started, now)}</span></div>`;
-    }).join('')}</div></div>` : '';
-
-  const games = d.roblox_history || [];
-  const robloxLog = games.length ? `<div class="section"><h3>${icon('gamepad-2')}Roblox games</h3><div class="activity">${
-    games.map((x, i) => {
-      const live = i === 0 && now - x.last_seen < 60;
-      return `<div class="act"><span class="v"><b>${esc(x.name || 'Game ' + x.place_id)}</b>${live ? ' <span class="muted">(playing now)</span>' : ` <span class="muted">· ${duration(Math.max(60, x.last_seen - x.started))}</span>`}</span><span class="muted">${ago(x.started, now)}</span></div>`;
-    }).join('')}</div></div>` : '';
-
-  const appList = (r.apps || []).map((a) => (typeof a === 'string' ? { name: a } : a));
+  // What is in front now, open apps, the recent stretches ("what they used") and Roblox games.
+  const focusNow = d.online
+    ? (r.focus?.app ? `<div><div class="focus-app">${esc(r.focus.app)}</div>${r.focus.title ? `<div class="focus-sub" title="${esc(r.focus.title)}">${esc(r.focus.title)}</div>` : ''}</div>` : '<p class="none">Nothing in front</p>')
+    : `<div><div class="focus-app">Sleeping or powered off</div>${r.focus?.app ? `<div class="focus-sub">Last app: ${esc(r.focus.app)}${r.focus.title ? ` — ${esc(r.focus.title)}` : ''}</div>` : ''}</div>`;
+  const appList = d.online ? (r.apps || []).map((a) => (typeof a === 'string' ? { name: a } : a)) : [];
   const openBtn = ctl && (d.start_apps || []).length
     ? `<button class="link-btn" data-act="launcher" data-id="${esc(d.id)}">${icon('square-plus')}Open app</button>` : '';
-  const apps = appList.length || openBtn ? `<div class="section"><h3>${icon('layout-grid')}Open apps (${appList.length})${openBtn}</h3><div class="chips">${
-    appList.map((a) => {
-      const cls = `chip ${a.name === r.focus?.app ? 'focus' : ''}`;
-      return ctl && a.proc
-        ? `<button class="${cls} chip-btn" data-act="app" data-id="${esc(d.id)}" data-proc="${esc(a.proc)}" data-name="${esc(a.name)}" title="Close…">${esc(a.name)}${icon('x')}</button>`
-        : `<span class="${cls}">${esc(a.name)}</span>`;
-    }).join('')}</div></div>` : '';
-  const svcs = (r.services || []).length ? `<div class="section"><h3>${icon('activity')}Services</h3><div class="chips">${
-    r.services.map((s) => `<span class="chip ${/^(active|running)$/i.test(s.state) ? 'ok' : 'bad'}" title="${esc(s.state)}">${esc(s.name)}</span>`).join('')}</div></div>` : '';
-  const sites = (r.sites || []).length ? `<div class="section"><h3>${icon('globe')}Sites</h3><div class="sites">${
-    r.sites.map((s) => `<div class="site"><span class="dot ${String(s.status) === '200' ? 'on' : ''}" title="HTTP ${esc(s.status)}"></span>
-      <a href="http://${esc(s.url)}/" target="_blank" rel="noopener">${esc(s.url)}</a><code>${esc(s.commit || '')}</code></div>`).join('')}</div></div>` : '';
+  // Open apps as a list like the others: the app in front first, then the rest; at most MAX_ITEMS rows.
+  const front = appList.filter((a) => a.name === r.focus?.app);
+  const ordered = [...front, ...appList.filter((a) => a.name !== r.focus?.app)];
+  const shownApps = ordered.slice(0, MAX_ITEMS);
+  const apps = `<div class="part"><h3>Open apps${appList.length ? ` (${appList.length})` : ''}${openBtn}</h3>${appList.length ? `<ul class="list">${
+    shownApps.map((a) => {
+      const inFront = a.name === r.focus?.app;
+      const close = ctl && a.proc
+        ? `<button class="li-x" data-act="app" data-id="${esc(d.id)}" data-proc="${esc(a.proc)}" data-name="${esc(a.name)}" aria-label="Close ${esc(a.name)}…" title="Close ${esc(a.name)}…">${icon('x')}</button>` : '';
+      return `<li class="li"><span class="v" title="${esc(a.name)}">${esc(a.name)}</span>${inFront ? '<span class="r live">in front</span>' : ''}${close}</li>`;
+    }).join('')}</ul>${ordered.length > shownApps.length ? `<p class="none small">and ${ordered.length - shownApps.length} more</p>` : ''}` : `<p class="none">${d.online ? 'None' : 'None running'}</p>`}</div>`;
+  // Recent stretches, shown twice: Recent apps by app name, and Recent browser tabs with each tab.
+  const all = d.activity || [];
+  const stretchRow = (x, label, first = x === all[0]) => {
+    const isLive = first && now - x.last_seen < 60;
+    const len = x.last_seen - x.started < 60 ? Math.max(10, x.last_seen - x.started) + 's' : duration(x.last_seen - x.started);
+    const text = /^https?:\/\//.test(x.url || '') ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="${esc(x.url)}">${label}</a>` : `<span>${label}</span>`;
+    return `<li class="li"><span class="v">${text}</span><span class="r ${isLive ? 'live' : ''}">${len} · ${isLive ? 'now' : ago(x.started, now)}</span></li>`;
+  };
+  // Recent apps: every stretch by app name only (a browser is just "Chrome"); back-to-back stretches of the same app
+  // (under 5 minutes apart) become one row.
+  const appRows = [];
+  for (const x of all) {
+    const label = x.app; // Roblox is just "Roblox": its games are under Recent Roblox games
+    const prev = appRows[appRows.length - 1];
+    if (prev && prev.label === label && prev.started - x.last_seen < 300) { prev.started = Math.min(prev.started, x.started); prev.last_seen = Math.max(prev.last_seen, x.last_seen); prev.live ||= x === all[0]; continue; }
+    if (appRows.length === MAX_ITEMS) break;
+    appRows.push({ label, started: x.started, last_seen: x.last_seen, live: x === all[0] });
+  }
+  const tabRows = all.filter((x) => BROWSER_APPS.has(x.app)).slice(0, MAX_ITEMS);
+  const recent = appRows.length ? `<div class="part"><h3>Recent apps</h3><ul class="list">${
+    appRows.map((x) => stretchRow({ ...x, url: '' }, esc(x.label), x.live)).join('')}</ul></div>` : '';
+  const manyBrowsers = new Set(tabRows.map((x) => x.app)).size > 1;
+  const browser = tabRows.length ? `<div class="part"><h3>Recent browser tabs</h3><ul class="list">${
+    tabRows.map((x) => stretchRow(x, `${esc((x.detail || '').replace(/^\(\d+\+?\)\s*/, '') || 'Untitled tab')}${manyBrowsers ? ` <span class="muted">(${esc(x.app)})</span>` : ''}`)).join('')}</ul></div>` : '';
+  const games = (d.roblox_history || []).slice(0, MAX_ITEMS);
+  const roblox = games.length ? `<div class="part"><h3>Recent Roblox games</h3><ul class="list">${
+    games.map((x, i) => {
+      const isLive = i === 0 && now - x.last_seen < 60;
+      return `<li class="li"><span class="v">${esc(x.name || 'Game ' + x.place_id)}</span><span class="r ${isLive ? 'live' : ''}">${isLive ? 'playing now' : `${duration(Math.max(60, x.last_seen - x.started))} · ${ago(x.started, now)}`}</span></li>`;
+    }).join('')}</ul></div>` : '';
+  const focus = `<section class="box"><div class="part"><h3>Focus</h3>${focusNow}</div>${apps}${recent}${browser}${roblox}</section>`;
 
+  // Commands sent from here, and what came back.
   const actIcon = { pending: 'clock', sent: 'loader', done: 'circle-check', failed: 'circle-x' };
-  const activity = window.CC_LOCAL && (d.commands || []).length ? `<div class="section"><h3>${icon('history')}Activity</h3><div class="activity">${
-    d.commands.map((c) => `<div class="act ${c.status}">${icon(actIcon[c.status] || 'dot')}<span class="v"><b>${esc(c.label || c.action)}</b>${
-      c.result ? ` — ${esc(c.result)}` : c.status === 'pending' ? ' — waiting for the device' : c.status === 'sent' ? ' — running' : ''}</span><span class="muted">${ago(c.done_at || c.created, now)}</span></div>`).join('')}</div></div>` : '';
+  const commands = window.CC_LOCAL && (d.commands || []).length ? `<section class="box"><div class="part"><h3>Commands</h3><ul class="list">${
+    d.commands.slice(0, MAX_ITEMS).map((c) => `<li class="li ${c.status}">${icon(actIcon[c.status] || 'dot')}<span class="v"><b>${esc(c.label || c.action)}</b>${
+      c.result ? ` — ${esc(c.result)}` : c.status === 'pending' ? ' — waiting for the device' : c.status === 'sent' ? ' — running' : ''}</span><span class="r">${ago(c.done_at || c.created, now)}</span></li>`).join('')}</ul></div></section>` : '';
 
-  const manage = window.CC_LOCAL ? `<button class="icon-btn" data-act="rename" data-id="${esc(d.id)}" title="Rename">${icon('pencil')}</button>
-      <button class="icon-btn" data-act="delete" data-id="${esc(d.id)}" title="Remove">${icon('trash-2')}</button>` : '';
+  const svcList = (r.services || []).slice(0, MAX_ITEMS), siteList = (r.sites || []).slice(0, MAX_ITEMS);
+  const svcs = svcList.length ? `<div class="part"><h3>Services</h3><ul class="list">${
+    svcList.map((s) => {
+      const up = /^(active|running)$/i.test(s.state);
+      return `<li class="li"><span class="v mono">${esc(s.name)}</span><span class="dot ${up ? 'on' : ''}" role="img" aria-label="${esc(s.state)}" title="${esc(s.state)}"></span></li>`;
+    }).join('')}</ul></div>` : '';
+  const sites = siteList.length ? `<div class="part"><h3>Sites</h3><ul class="list">${
+    siteList.map((s) => {
+      const up = String(s.status) === '200';
+      return `<li class="li"><span class="v mono"><a href="http://${esc(s.url)}/" target="_blank" rel="noopener noreferrer">${esc(s.url)}</a>${s.commit ? `<span class="site-commit">${esc(s.commit)}</span>` : ''}</span><span class="dot ${up ? 'on' : ''}" role="img" aria-label="HTTP ${esc(s.status)}" title="HTTP ${esc(s.status)}"></span></li>`;
+    }).join('')}</ul></div>` : '';
+  const server = svcs || sites ? `<section class="box">${svcs}${sites}</section>` : '';
 
+  const status = d.online ? 'online' : `offline · ${ago(d.last_seen, now)}`;
   return `<article class="card ${d.online ? '' : 'offline'}">
-    <div class="head"><span class="os">${icon(osIcon(r.os))}</span>
-      <div class="title"><div class="name">${esc(d.name)}</div><div class="sub">${esc(r.os || 'unknown OS')}${r.ip ? ` · ${esc(r.ip)}` : ''}</div></div>
-      <span class="status"><span class="dot ${d.online ? 'on' : ''}"></span>${d.online ? 'online' : 'offline · ' + ago(d.last_seen, now)}</span>${manage}</div>
-    <div class="now">${focus}${media}</div>
-    <div class="meters">${meter('CPU', r.cpu)}${meter('Memory', memPct, r.mem ? `${bytes(r.mem.used)} / ${bytes(r.mem.total)}` : null)}${temp}${gpus}${disks}${bat}</div>
-    ${spark(d.history)}${usageLog}${mediaLog}${robloxLog}${apps}${activity}${svcs}${sites}
-    <div class="foot"><span>up ${duration(r.uptime)}</span><span>updated ${ago(d.last_seen, now)}</span></div>
+    <header class="card-head">
+      <div class="row1"><span class="dot ${d.online ? 'on' : ''}" role="img" aria-label="${status}" title="${status}"></span><h2 title="${esc(d.name)}">${esc(d.name)}</h2>
+        ${window.CC_LOCAL ? `<button class="icon-btn" data-act="manage" data-id="${esc(d.id)}" aria-label="Device actions for ${esc(d.name)}" title="Rename or remove">${icon('ellipsis')}</button>` : ''}</div>
+      <div class="sub mono">${[r.ip, osName(r.os) || 'unknown OS'].filter(Boolean).map(esc).join(' · ')}</div>
+    </header>
+    <div class="card-body">${stats}${media}${focus}${commands}${server}</div>
+    <footer class="card-foot mono"><span>up ${duration(r.uptime)}</span><span>${d.online ? `updated ${ago(d.last_seen, now)}` : `offline ${ago(d.last_seen, now)}`}</span></footer>
   </article>`;
 }
 
@@ -145,14 +218,19 @@ async function refresh() {
     const res = await fetch(`${API}/devices`, { cache: 'no-store' });
     if (res.status === 401 || res.status === 403) { location.reload(); return; }
     const data = await res.json();
-    if (data.me) document.getElementById('me').textContent = data.me.email;
+    if (data.me) ccShell.setMe(data.me.email);
     devicesById = Object.fromEntries(data.devices.map((d) => [d.id, d]));
     const online = data.devices.filter((d) => d.online).length;
-    document.getElementById('summary').textContent =
-      `${data.devices.length} device${data.devices.length === 1 ? '' : 's'} · ${online} online`;
+    const summary = `${data.devices.length} device${data.devices.length === 1 ? '' : 's'} · ${online} online`;
+    document.getElementById('summary').textContent = summary;
+    ccShell.setSummary(summary);
     document.getElementById('grid').innerHTML = data.devices.map((d) => card(d, data.now)).join('');
     document.getElementById('empty').classList.toggle('hidden', data.devices.length > 0);
     lucide.createIcons();
+    if (hover) {
+      const svg = document.querySelector(`.spark[data-id="${CSS.escape(hover.id)}"][data-kind="${hover.kind}"]`);
+      if (svg) showHover(svg, hover.x, hover.y); else hideHover();
+    }
   } catch (e) {
     document.getElementById('summary').textContent = 'cannot reach the API';
   }
@@ -171,23 +249,38 @@ function sendCommand(device, action, arg) {
   return post('command', { device, action, arg });
 }
 
-// One dialog for app actions and the app launcher.
+// One dialog for device actions, app actions and the app launcher.
 const dlg = document.getElementById('dlg');
-function openDialog(html) {
-  dlg.innerHTML = html;
+function openDialog(title, sub, body) {
+  dlg.innerHTML = `<div class="dlg-head"><div><h2>${title}</h2>${sub ? `<p class="muted small">${sub}</p>` : ''}</div>
+    <button class="icon-btn" data-cmd="cancel" aria-label="Close dialog">${icon('x')}</button></div><div class="dlg-body">${body}</div>`;
   lucide.createIcons();
   dlg.showModal();
 }
 dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 
+function manageDialog(dev) {
+  openDialog(`${icon('monitor')}${esc(dev.name)}`, esc(osName(dev.report?.os)), `<div class="dlg-actions">
+      <button class="btn ghost" data-cmd="rename">${icon('pencil')}Rename</button>
+      <button class="btn danger" data-cmd="delete">${icon('trash-2')}Remove</button></div>
+    <p class="muted small">Remove takes the card away; it comes back if the agent keeps reporting.</p>`);
+  dlg.onclick = (e) => {
+    const b = e.target.closest('[data-cmd]');
+    if (!b) return;
+    dlg.close();
+    if (b.dataset.cmd === 'rename') {
+      const name = prompt('New name for this device:', dev.name || '');
+      if (name) post('rename', { id: dev.id, name });
+    } else if (b.dataset.cmd === 'delete') {
+      if (confirm(`Remove ${dev.name}? It comes back if its agent keeps reporting.`)) post('delete', { id: dev.id });
+    }
+  };
+}
+
 function appDialog(dev, proc, name) {
-  openDialog(`<h2>${icon('app-window')}${esc(name)}</h2>
-    <p class="muted">on ${esc(dev.name)}</p>
-    <div class="dlg-actions">
-      <button class="btn" data-cmd="close">${icon('x')}Close</button>
-      <button class="btn danger" data-cmd="kill">${icon('octagon-x')}Force close</button>
-      <button class="btn ghost" data-cmd="cancel">Cancel</button>
-    </div>
+  openDialog(`${icon('app-window')}${esc(name)}`, `on ${esc(dev.name)}`, `<div class="dlg-actions">
+      <button class="btn ghost" data-cmd="close">${icon('x')}Close</button>
+      <button class="btn danger" data-cmd="kill">${icon('octagon-x')}Force close</button></div>
     <p class="muted small">Close works like clicking ✕: the app may ask to save first. Force close ends it immediately; unsaved work is lost.</p>`);
   dlg.onclick = (e) => {
     const b = e.target.closest('[data-cmd]');
@@ -199,19 +292,22 @@ function appDialog(dev, proc, name) {
 
 function launcherDialog(dev) {
   const apps = dev.start_apps || [];
-  openDialog(`<h2>${icon('square-plus')}Open an app on ${esc(dev.name)}</h2>
-    <input id="appSearch" class="search" placeholder="Search ${apps.length} apps…" autocomplete="off">
+  openDialog(`${icon('square-plus')}Open an app on ${esc(dev.name)}`, 'Pick an installed app to start it on the PC.',
+    `<div class="search-wrap">${icon('search')}<input id="appSearch" class="search" type="search" placeholder="Search ${apps.length} apps…" autocomplete="off" aria-label="Search apps"></div>
     <div class="app-list" id="appList"></div>`);
   const list = document.getElementById('appList');
   const render = (q) => {
     q = q.trim().toLowerCase();
-    const hits = apps.filter((a) => !q || a.name.toLowerCase().includes(q)).slice(0, 200);
-    list.innerHTML = hits.map((a) => `<button class="app-item" data-app="${esc(a.id)}">${esc(a.name)}</button>`).join('')
+    const all = apps.filter((a) => !q || a.name.toLowerCase().includes(q));
+    const hits = all.slice(0, MAX_ITEMS);
+    list.innerHTML = hits.map((a) => `<button class="app-item" data-app="${esc(a.id)}">${esc(a.name)}<span>Open</span></button>`).join('')
+      + (all.length > hits.length ? `<p class="muted small">${all.length - hits.length} more: type to narrow it down</p>` : '')
       || '<p class="muted">No match</p>';
   };
   document.getElementById('appSearch').addEventListener('input', (e) => render(e.target.value));
   render('');
   dlg.onclick = (e) => {
+    if (e.target.closest('[data-cmd="cancel"]')) { dlg.close(); return; }
     const b = e.target.closest('[data-app]');
     if (!b) return;
     dlg.close();
@@ -220,25 +316,27 @@ function launcherDialog(dev) {
   document.getElementById('appSearch').focus();
 }
 
-document.getElementById('grid').addEventListener('click', (e) => {
+const grid = document.getElementById('grid');
+grid.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const id = b.dataset.id;
   const dev = devicesById[id];
   switch (b.dataset.act) {
-    case 'rename': {
-      const name = prompt('New name for this device:', dev?.name || '');
-      if (name) post('rename', { id, name });
-      break;
-    }
-    case 'delete':
-      if (confirm('Remove this device? It comes back if its agent keeps reporting.')) post('delete', { id });
-      break;
+    case 'manage': manageDialog(dev); break;
     case 'app': appDialog(dev, b.dataset.proc, b.dataset.name); break;
     case 'launcher': launcherDialog(dev); break;
     case 'media': sendCommand(id, 'media', b.dataset.arg); break;
   }
 });
+grid.addEventListener('mousemove', (e) => {
+  const svg = e.target.closest('.spark');
+  if (!svg) { if (hover) hideHover(); return; }
+  document.querySelectorAll('.spark .xh').forEach((l) => { if (!svg.contains(l)) l.setAttribute('visibility', 'hidden'); });
+  hover = { id: svg.dataset.id, kind: svg.dataset.kind, x: e.clientX, y: e.clientY };
+  showHover(svg, e.clientX, e.clientY);
+});
+grid.addEventListener('mouseleave', hideHover);
 
 async function newCode() {
   document.getElementById('cmd').textContent = '…';
@@ -250,17 +348,25 @@ async function newCode() {
   document.getElementById('cmdNote').textContent = `Valid until ${until}, once. Installs to %LOCALAPPDATA%\\cc-agent and starts at logon.`;
 }
 
-document.getElementById('addBtn').addEventListener('click', () => {
+document.querySelectorAll('.add-toggle').forEach((b) => b.addEventListener('click', () => {
   const p = document.getElementById('addPanel');
   p.classList.toggle('hidden');
   if (!p.classList.contains('hidden')) newCode();
-});
+}));
 document.getElementById('newCodeBtn').addEventListener('click', newCode);
-document.getElementById('copyBtn').addEventListener('click', () =>
-  navigator.clipboard.writeText(document.getElementById('cmd').textContent));
-document.getElementById('logoutBtn').addEventListener('click', async () => {
-  await fetch('https://auth.situs.id/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
-  location.reload();
+// The Add button on other pages links here with ?add: open the panel, then drop ?add from the address.
+if (new URLSearchParams(location.search).has('add')) {
+  document.getElementById('addPanel').classList.remove('hidden');
+  newCode();
+  history.replaceState(null, '', location.pathname);
+}
+document.getElementById('copyBtn').addEventListener('click', (e) => {
+  navigator.clipboard.writeText(document.getElementById('cmd').textContent);
+  const b = e.currentTarget;
+  const was = b.innerHTML;
+  b.innerHTML = `${icon('check')}Copied`;
+  lucide.createIcons();
+  setTimeout(() => { b.innerHTML = was; lucide.createIcons(); }, 1500);
 });
 
 lucide.createIcons();

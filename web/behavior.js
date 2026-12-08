@@ -11,6 +11,7 @@ const icon = (name) => `<i data-lucide="${name}"></i>`;
 const M = 60, HR = 3600;
 const LEVELS = ['Great', 'Normal', 'Caution', 'Warning', 'Danger'];
 // Productivity only takes points off, so its levels name the bonus, not a risk.
+const HIST_STEP = 20;   // history rows shown at first, and added per "Show more"
 const BONUS_LEVELS = ['Great', 'Good', 'Fair', 'Low', 'Idle'];
 // up: the value may be at most this for Great, Normal, Caution, Warning (above the last is Danger).
 // down: the value must be at least this (below the last is Danger).
@@ -61,17 +62,17 @@ function duration(s) {
   return `${s}s`;
 }
 
-// ---- categories: fixed order and fixed colors (dark-mode categorical slots, validated on the card surface)
+// ---- categories: fixed order and fixed colors (light-mode categorical slots, validated on the cream card #faf1e2)
 const CATS = [
-  { key: 'work', label: 'Working', icon: 'briefcase', color: '#338ced' },
-  { key: 'rot', label: 'Short form', icon: 'smartphone', color: '#e76624' },
-  { key: 'video', label: 'Non-productive video', icon: 'tv', color: '#00a888' },
-  { key: 'games', label: 'Games', icon: 'gamepad-2', color: '#d28e05' },
-  { key: 'chat', label: 'Chat', icon: 'message-circle', color: '#e24d8b' },
-  { key: 'learn', label: 'Learning video', icon: 'graduation-cap', color: '#0aac23' },
-  { key: 'social', label: 'Social scrolling', icon: 'newspaper', color: '#9887ef' },
-  { key: 'music', label: 'Music', icon: 'music', color: '#eb6263' },
-  { key: 'other', label: 'Everything else', icon: 'shapes', color: '#6e7681' },
+  { key: 'work', label: 'Working', icon: 'briefcase', color: '#257de0' },
+  { key: 'rot', label: 'Short form', icon: 'smartphone', color: '#f47230' },
+  { key: 'video', label: 'Non-productive video', icon: 'tv', color: '#00b894' },
+  { key: 'games', label: 'Games', icon: 'gamepad-2', color: '#f2a600' },
+  { key: 'chat', label: 'Chat', icon: 'message-circle', color: '#ee7fac' },
+  { key: 'learn', label: 'Learning video', icon: 'graduation-cap', color: '#008a17' },
+  { key: 'social', label: 'Social scrolling', icon: 'newspaper', color: '#6a4ce2' },
+  { key: 'music', label: 'Music', icon: 'music', color: '#ec4647' },
+  { key: 'other', label: 'Everything else', icon: 'shapes', color: '#989082' },
 ];
 const ENT = ['rot', 'social', 'video', 'games'];
 const NEUTRAL = ['music', 'other']; // shown, never scored
@@ -419,6 +420,7 @@ async function load() {
     const res = await fetch(`${API}/behavior?days=${days}&device=${encodeURIComponent(device)}`, { cache: 'no-store' });
     if (res.status === 401 || res.status === 403) { location.reload(); return; }
     const data = res.status === 404 ? await fromDevices() : await res.json();
+    if (data.me) ccShell.setMe(data.me.email);
     if (!res.ok && res.status !== 404) throw new Error(data.error || `HTTP ${res.status}`);
     device = data.device;
     const sel = document.getElementById('device');
@@ -461,7 +463,7 @@ const safeUrl = (u) => (/^https?:\/\//.test(u || '') ? u : '');
 function drill(key, r) {
   const list = r.stretches.filter((x) => (FILTERS[key] ? FILTERS[key](x, r) : x.cat === key));
   if (!list.length) return `<div class="br-drill"><p class="muted small">Nothing recorded for this in the period.</p></div>`;
-  const color = CAT[key]?.color || '#58a6ff';
+  const color = CAT[key]?.color || '#257de0';
   const total = list.reduce((t, x) => t + x.secs, 0);
   // Time per day (split at midnight, local time).
   const perDay = Object.fromEntries(r.dayKeys.map((k) => [k, 0]));
@@ -497,13 +499,26 @@ function drill(key, r) {
         <div class="br-meter"><span style="width:${(t.secs / topMax * 100).toFixed(1)}%;background:${color}"></span></div><span>${short(t.secs)}</span></div>`).join('')}</div>
     </div>
     <div><h4>History · ${list.length} stretch${list.length === 1 ? '' : 'es'}, ${short(total)}</h4>
-      <div class="br-hist">${shown.map((x) => {
+      <div class="br-hist">${shown.map((x, i) => {
         const url = safeUrl(x.url);
         const label = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}">${esc(x.label)}</a>` : esc(x.label);
-        return `<div class="br-h"><span class="muted">${when(x.start)}</span><span class="sw" style="background:${CAT[x.cat].color}" title="${esc(CAT[x.cat].label)}"></span><span class="v">${label}</span><span class="muted">${short(x.secs)}</span></div>`;
-      }).join('')}${recent.length > shown.length ? `<p class="muted small">and ${recent.length - shown.length} older</p>` : ''}</div>
+        return `<div class="br-h${i >= HIST_STEP ? ' hidden' : ''}"><span class="muted">${when(x.start)}</span><span class="sw" style="background:${CAT[x.cat].color}" title="${esc(CAT[x.cat].label)}"></span><span class="v">${label}</span><span class="muted">${short(x.secs)}</span></div>`;
+      }).join('')}</div>
+      ${shown.length > HIST_STEP ? `<button class="link-btn br-more" type="button">${icon('chevrons-down')}Show ${Math.min(HIST_STEP, shown.length - HIST_STEP)} more</button>` : ''}
+      ${recent.length > shown.length ? `<p class="muted small br-older hidden">and ${recent.length - shown.length} older</p>` : ''}
     </div>
   </div>`;
+}
+
+// History opens with HIST_STEP rows; "Show more" adds HIST_STEP at a time, so the page scrolls, not a box.
+function showMore(btn) {
+  const wrap = btn.parentElement;
+  const hidden = [...wrap.querySelectorAll('.br-h.hidden')];
+  hidden.slice(0, HIST_STEP).forEach((h) => h.classList.remove('hidden'));
+  const left = hidden.length - HIST_STEP;
+  if (left > 0) { btn.lastChild.textContent = `Show ${Math.min(HIST_STEP, left)} more`; return; }
+  btn.remove();
+  wrap.querySelector('.br-older')?.classList.remove('hidden');
 }
 
 function toggleDrill(row) {
@@ -515,6 +530,8 @@ function toggleDrill(row) {
 }
 const outEl = document.getElementById('out');
 outEl.addEventListener('click', (e) => {
+  const more = e.target.closest('.br-more');
+  if (more) { showMore(more); return; }
   const row = e.target.closest('.br-row[data-key]');
   if (row && current) toggleDrill(row);
 });
