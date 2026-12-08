@@ -1,0 +1,23 @@
+# Local Apache only (not part of the deploy: the Worker serves cc.situs.id itself).
+# Serves the dashboard at http://localhost/for-fun/cc/ by proxying to the local dev server on port 8788:
+# web/ comes from disk, /api goes to prod (https://cc.situs.id), signed in as the owner. Start it with
+#   python3 cc/tools/dev_server.py
+# Needs mod_rewrite, mod_proxy and mod_proxy_http, and `AllowOverride FileInfo` (or All) for this folder, like ../ekg/.htaccess.
+<IfModule mod_headers.c>
+  Header set Cache-Control "no-cache"
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /for-fun/cc/
+  # Secrets are never served (cc/.env holds the agent key).
+  RewriteRule (^|/)\.env - [F,L]
+  # This page can control the PCs as the owner, and Apache listens on the whole network: this Mac only.
+  RewriteCond %{REMOTE_ADDR} !^(127\.0\.0\.1|::1)$
+  RewriteRule ^ - [F,L]
+  # /for-fun/cc -> /for-fun/cc/ so the relative app.js, style.css and api/ resolve under it
+  RewriteCond %{REQUEST_URI} ^/for-fun/cc$
+  RewriteRule ^$ /for-fun/cc/ [R=301,L]
+  # Everything under /for-fun/cc/ -> the dev server (only /, app.js, style.css, behavior, behavior.js and api/* exist there; the rest is 404)
+  RewriteRule ^(.*)$ http://127.0.0.1:8788/$1 [P,L]
+</IfModule>

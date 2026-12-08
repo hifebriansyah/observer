@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Command Center</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/lucide@1.88.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><i data-lucide="radar"></i><h1>Command Center</h1></div>
+  <div class="summary" id="summary">loading…</div>
+  <a class="btn ghost" href="behavior" title="Score what was in front on a PC"><i data-lucide="brain"></i>Am I brain rot?</a>
+  <button class="btn" id="addBtn"><i data-lucide="plus"></i>Add device</button>
+  <span class="me" id="me"></span>
+  <button class="icon-btn" id="logoutBtn" title="Sign out"><i data-lucide="log-out"></i></button>
+</header>
+
+<section class="panel hidden" id="addPanel">
+  <h2><i data-lucide="plug-zap"></i>Add a Windows PC</h2>
+  <p class="muted">On the PC, open PowerShell as the user who uses it and type this. The code works once and expires in 10 minutes; the PC registers itself on its first report.</p>
+  <div class="cmd"><code id="cmd">…</code><button class="btn ghost" id="copyBtn"><i data-lucide="copy"></i>Copy</button><button class="btn ghost" id="newCodeBtn"><i data-lucide="refresh-cw"></i>New code</button></div>
+  <p class="muted small" id="cmdNote"></p>
+</section>
+
+<main id="grid" class="grid"></main>
+<p class="empty hidden" id="empty">No devices yet. Click <b>Add device</b> to install the first agent.</p>
+
+<dialog id="dlg" class="dlg"></dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

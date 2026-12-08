@@ -1,0 +1,367 @@
+// "Am I brain rot?": scores one PC's activity (what was in front: apps, browser tabs, Roblox games) and its tracks.
+// Everything is classified and scored here in the browser; the Worker only hands out the raw rows (api/behavior).
+const API = 'api'; // relative: /api on cc.situs.id, /for-fun/cc/api on local Apache
+const DAY = 86400;
+const MIN_STRETCH = 10; // a stretch seen in one sync only still lasted about one sync (10 seconds)
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const icon = (name) => `<i data-lucide="${name}"></i>`;
+const pct = (x) => `${Math.round(x * 100)}%`;
+function duration(s) {
+  s = Math.max(0, Math.round(s));
+  const d = Math.floor(s / DAY), h = Math.floor(s % DAY / 3600), m = Math.floor(s % 3600 / 60);
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  if (m) return `${m}m`;
+  return `${s}s`;
+}
+
+// ---- categories: fixed order and fixed colors (dark-mode categorical slots, validated on the card surface)
+const CATS = [
+  { key: 'work', label: 'Work & learning', icon: 'briefcase', color: '#338ced' },
+  { key: 'rot', label: 'Short-form & feeds', icon: 'smartphone', color: '#e76624' },
+  { key: 'video', label: 'Video & streams', icon: 'tv', color: '#00a888' },
+  { key: 'games', label: 'Games', icon: 'gamepad-2', color: '#d28e05' },
+  { key: 'chat', label: 'Chat', icon: 'message-circle', color: '#e24d8b' },
+  { key: 'other', label: 'Everything else', icon: 'shapes', color: '#6e7681' },
+];
+const CAT = Object.fromEntries(CATS.map((c) => [c.key, c]));
+
+// Brain rot slang: in a tab title, a game name or a track, each hit is evidence.
+const SLANG = /\b(skibidi|rizz|sigma|gyatt|fanum|mewing|mogg?(ing|ed)?|ohio|brain ?rot|tralalero|tralala|bombardiro|crocodilo|tung tung|sahur|ballerina cappuccina|chimpanzini|lirili|aura farming|delulu|npc|sus|grimace shake)\b/i;
+// Study words in a tab title (English and Indonesian) turn a video or an unlisted page into work & learning,
+// e.g. a math lecture on YouTube or a Google search for a formula. Not when the title is about a game.
+const STUDY = /\b(tutorial|tutorials|lecture|lesson|lessons|course|crash course|homework|exam|worksheet|revision|study|studying|learn|learning|math|maths|mathematics|physics|chemistry|biology|calculus|algebra|geometry|trigonometry|statistics|grammar|vocabulary|programming|coding|python|javascript|belajar|pelajaran|materi|soal|pembahasan|latihan|ujian|ulangan|tugas|kuliah|matematika|fisika|kimia|biologi|sejarah|geografi|ekonomi|akuntansi|bahasa inggris|bahasa indonesia|rumus|kelas \d{1,2}|utbk|snbt|tka)\b/i;
+const GAME_WORDS = /\b(roblox|robux|obby|minecraft|fortnite|free fire|mobile legends|mlbb|valorant|genshin|gta|brawl stars|clash|pubg)\b/i;
+const SHORT_HOSTS = /(^|\.)(tiktok\.com|instagram\.com|facebook\.com|fb\.com|x\.com|twitter\.com|threads\.(net|com)|reddit\.com|9gag\.com|snapchat\.com|pinterest\.[a-z.]+|likee\.video|kwai\.com|tumblr\.com)$/;
+const VIDEO_HOSTS = /(^|\.)(youtube\.com|youtu\.be|netflix\.com|twitch\.tv|kick\.com|disneyplus\.com|hotstar\.com|primevideo\.com|vidio\.com|viu\.com|iq\.com|bilibili\.(com|tv)|crunchyroll\.com|wetv\.vip|dailymotion\.com|vimeo\.com)$/;
+const GAME_HOSTS = /(^|\.)(roblox\.com|poki\.com|crazygames\.com|miniclip\.com|itch\.io|chess\.com|lichess\.org|y8\.com|friv\.com|krunker\.io|slither\.io|agar\.io|steampowered\.com|epicgames\.com)$/;
+const CHAT_HOSTS = /(^|\.)(web\.whatsapp\.com|whatsapp\.com|discord\.com|telegram\.org|messenger\.com|line\.me)$/;
+const WORK_HOSTS = /(^|\.)(github\.com|gitlab\.com|bitbucket\.org|stackoverflow\.com|stackexchange\.com|docs\.google\.com|classroom\.google\.com|drive\.google\.com|sheets\.google\.com|slides\.google\.com|meet\.google\.com|mail\.google\.com|wikipedia\.org|chatgpt\.com|claude\.ai|gemini\.google\.com|khanacademy\.org|duolingo\.com|coursera\.org|udemy\.com|edx\.org|w3schools\.com|developer\.mozilla\.org|ruangguru\.com|zenius\.net|quizizz\.com|wayground\.com|kahoot\.(it|com)|brainly\.(co\.id|com)|canva\.com|notion\.so|figma\.com|scholar\.google\.com|overleaf\.com|desmos\.com|geogebra\.org|codecademy\.com|leetcode\.com|replit\.com|codepen\.io|office\.com|microsoft365\.com|sharepoint\.com|cloudflare\.com|situs\.id)$/;
+const GAME_APPS = /roblox|steam|epic games|minecraft|valorant|genshin|honkai|zenless|fortnite|league of legends|riot client|battle\.net|osu!?|pubg|counter-strike|cs2|dota|among us|stumble guys|rocket league|apex|overwatch|gta|grand theft|terraria|stardew|hoyoplay|xbox|game ?bar|bluestacks|mobile legends|free fire|clash/i;
+const CHAT_APPS = /whatsapp|discord|telegram|^line$|messenger|signal|wechat/i;
+const SHORT_APPS = /tiktok|instagram|facebook|snapchat|threads/i;
+const VIDEO_APPS = /netflix|vlc|media player|movies & tv|mpc-hc|potplayer|disney|prime video|plex|stremio/i;
+const WORK_APPS = /code|visual studio|cursor|windsurf|terminal|powershell|command prompt|windows command|word|excel|powerpoint|onenote|outlook|teams|slack|zoom|notion|obsidian|figma|photoshop|illustrator|premiere|davinci|blender|unity|godot|android studio|intellij|pycharm|webstorm|sublime|notepad\+\+|acrobat|libreoffice|anki|geogebra|matlab|rstudio|jupyter|github desktop|postman|dbeaver|putty|wsl|ubuntu|claude|chatgpt|canva|autocad|sketchup|krita|gimp|inkscape|audacity|fl studio|ableton|obs/i;
+
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\.|^m\./, '').toLowerCase(); } catch { return ''; }
+}
+/** One stretch -> {cat, label, host, slang}. */
+function classify(app, detail, url, game) {
+  const host = hostOf(url);
+  const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return ''; } })();
+  const text = `${detail} ${game}`;
+  const label = app === 'Roblox' ? (game ? `Roblox: ${game}` : 'Roblox')
+    : detail ? `${host ? host.replace(/\.(com|org|net|io|tv|co\.id)$/, '') : app}: ${detail}` : app;
+  const slang = SLANG.test(text);
+  let cat = 'other';
+  if (/\/(shorts|reels?)\//.test(path) || /#shorts\b|\bshorts\b.*- youtube$/i.test(detail) || SHORT_HOSTS.test(host) || SHORT_APPS.test(app)
+      || /\s-\s(tiktok|instagram|facebook|reddit|x)$/i.test(detail) || /^(tiktok|instagram|facebook|reddit)\b/i.test(detail)) cat = 'rot';
+  else if (app === 'Roblox' || GAME_APPS.test(app) || GAME_HOSTS.test(host)) cat = 'games';
+  else if (VIDEO_HOSTS.test(host) || VIDEO_APPS.test(app) || /\s-\s(youtube|netflix|twitch)$/i.test(detail)) cat = 'video';
+  else if (CHAT_HOSTS.test(host) || CHAT_APPS.test(app) || /whatsapp|discord|telegram/i.test(detail)) cat = 'chat';
+  else if (WORK_HOSTS.test(host) || WORK_APPS.test(app)) cat = 'work';
+  // Slang in a video title is short-form rot in long-form clothing.
+  if (slang && (cat === 'video' || cat === 'other')) cat = 'rot';
+  else if ((cat === 'video' || cat === 'other') && STUDY.test(detail) && !GAME_WORDS.test(detail)) cat = 'work';
+  return { cat, label, host, slang };
+}
+
+// ---- analysis
+function analyze(data) {
+  const since = data.since, end = data.now;
+  const stretches = [];
+  for (const [app, detail, url, game, started, lastSeen] of data.activity) {
+    const a = Math.max(started, since), b = Math.min(end, Math.max(lastSeen, started + MIN_STRETCH));
+    if (b <= a) continue;
+    // "(3) Title" is the unread count of the tab, not part of the title.
+    const title = String(detail || '').replace(/^\(\d+\+?\)\s*/, '');
+    stretches.push({ app, detail: title, url, game, start: a, end: b, secs: b - a, ...classify(app, title, url || '', game || '') });
+  }
+  const total = stretches.reduce((s, x) => s + x.secs, 0);
+  const byCat = Object.fromEntries(CATS.map((c) => [c.key, 0]));
+  const hours = Array.from({ length: 24 }, () => Object.fromEntries(CATS.map((c) => [c.key, 0])));
+  const dayKeys = [];
+  const days = {};
+  const dayStart = (ts) => { const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
+  for (let d = dayStart(since); d < end; d = dayStart(d + DAY + 3600)) { dayKeys.push(d); days[d] = Object.fromEntries(CATS.map((c) => [c.key, 0])); }
+  let night = 0;
+  const things = {};
+  for (const x of stretches) {
+    byCat[x.cat] += x.secs;
+    const key = x.cat === 'games' && x.app === 'Roblox' ? x.label : x.host || x.app;
+    const t = (things[key] ??= { label: x.app === 'Roblox' ? x.label : x.host || x.app, cat: x.cat, secs: 0, n: 0 });
+    t.secs += x.secs; t.n++;
+    // Split the stretch over clock hours (local time) for the hour and day charts.
+    for (let t0 = x.start; t0 < x.end;) {
+      const d = new Date(t0 * 1000);
+      const nextHour = new Date(d); nextHour.setMinutes(60, 0, 0);
+      const t1 = Math.min(x.end, nextHour.getTime() / 1000);
+      const h = d.getHours();
+      hours[h][x.cat] += t1 - t0;
+      if (h < 5) night += t1 - t0;
+      const dk = dayStart(t0);
+      if (days[dk]) days[dk][x.cat] += t1 - t0;
+      t0 = t1;
+    }
+  }
+  const lens = stretches.map((x) => x.secs).sort((a, b) => a - b);
+  const median = lens.length ? lens[Math.floor(lens.length / 2)] : 0;
+  const longest = stretches.reduce((a, x) => (!a || x.secs > a.secs ? x : a), null);
+  const longestRot = stretches.filter((x) => x.cat === 'rot' || x.cat === 'games').reduce((a, x) => (!a || x.secs > a.secs ? x : a), null);
+  const switchesPerHour = total > 600 ? stretches.length / (total / 3600) : 0;
+  const slangHits = stretches.filter((x) => x.slang);
+  const tracks = (data.media || []).map(([ts, title, artist, app]) => ({ ts, title, artist, app, slang: SLANG.test(`${title} ${artist}`) || /phonk/i.test(`${title} ${artist}`) }));
+  const share = (k) => (total ? byCat[k] / total : 0);
+
+  // Score: every part is shown on the page, so it can be argued with.
+  const parts = [
+    { label: 'Short-form & feeds', why: `${pct(share('rot'))} of the time`, pts: share('rot') * 90 },
+    { label: 'Games', why: `${pct(share('games'))} of the time`, pts: share('games') * 35 },
+    { label: 'Video & streams', why: `${pct(share('video'))} of the time`, pts: share('video') * 20 },
+    { label: 'Chat', why: `${pct(share('chat'))} of the time`, pts: share('chat') * 15 },
+    { label: 'After midnight', why: `${duration(night)} between 00:00 and 05:00`, pts: (total ? night / total : 0) * 40 },
+    { label: 'Tab hopping', why: `${switchesPerHour.toFixed(0)} switches an hour`, pts: Math.min(15, Math.max(0, switchesPerHour - 20) * 0.5) },
+    { label: 'Brain rot words', why: `${slangHits.length + tracks.filter((t) => t.slang).length} titles with skibidi-grade vocabulary`, pts: Math.min(15, (slangHits.length + tracks.filter((t) => t.slang).length) * 1.5) },
+    { label: 'Work & learning', why: `${pct(share('work'))} of the time`, pts: -share('work') * 40 },
+  ];
+  const BASE = 25; // nobody with a screen starts at zero
+  const score = total ? Math.round(Math.max(0, Math.min(100, BASE + parts.reduce((s, p) => s + p.pts, 0)))) : null;
+  return {
+    total, byCat, hours, dayKeys, days, night, median, longest, longestRot, switchesPerHour, count: stretches.length,
+    things: Object.values(things).sort((a, b) => b.secs - a.secs),
+    rotTitles: topBy(stretches.filter((x) => (x.cat === 'rot' || x.slang) && x.detail), (x) => x.detail),
+    games: topBy(stretches.filter((x) => x.app === 'Roblox' && x.game), (x) => x.game),
+    tracks, parts, base: BASE, score,
+  };
+}
+function topBy(list, keyOf, n = 6) {
+  const m = {};
+  for (const x of list) { const k = keyOf(x); (m[k] ??= { label: k, secs: 0, n: 0 }); m[k].secs += x.secs; m[k].n++; }
+  return Object.values(m).sort((a, b) => b.secs - a.secs).slice(0, n);
+}
+
+const VERDICTS = [
+  { max: 19, icon: 'brain', title: 'Big brain', line: 'Barely a trace of rot. Touch grass anyway, as a treat.' },
+  { max: 39, icon: 'sprout', title: 'Mostly fresh', line: 'A few sprouts of rot, nothing a walk outside can\'t fix.' },
+  { max: 59, icon: 'flame', title: 'Lightly toasted', line: 'The algorithm knows your name. It does not yet know your blood type.' },
+  { max: 79, icon: 'cooking-pot', title: 'Cooked', line: 'Certified rot. Put the phone-shaped thing down and drink some water.' },
+  { max: 100, icon: 'skull', title: 'Fully brainrotted', line: 'Skibidi-certified. Your attention span has left the chat.' },
+];
+const TIPS = {
+  rot: 'Short-form is the main ingredient: try one feed-free evening.',
+  games: 'Games carry the score: set a stop time before starting, not after.',
+  video: 'Lots of video: pick the next one on purpose instead of autoplay.',
+  chat: 'Chat heavy: batch replies instead of living in the app.',
+  night: 'The late nights add up: sleep is the cheapest brain upgrade.',
+  hop: 'Very hoppy: one tab at a time for 25 minutes is a good experiment.',
+};
+
+// ---- rendering
+function stackedBar(byCat, total) {
+  if (!total) return '';
+  return `<div class="br-stack" role="img" aria-label="Time by category">${CATS.filter((c) => byCat[c.key] > 0).map((c) =>
+    `<span style="flex:${byCat[c.key]};background:${c.color}" data-tip="${esc(`${c.label}: ${duration(byCat[c.key])} (${pct(byCat[c.key] / total)})`)}"></span>`).join('')}</div>
+    <div class="br-legend">${CATS.map((c) => `<div class="br-leg"><span class="sw" style="background:${c.color}"></span>${icon(c.icon)}<span class="v">${esc(c.label)}</span>
+      <b>${duration(byCat[c.key])}</b><span class="muted">${pct(byCat[c.key] / total)}</span></div>`).join('')}</div>`;
+}
+
+/** Columns of stacked categories: one per hour of the day or per day. */
+function columns(rows, labels, tipLabel, labelEvery = 1) {
+  const max = Math.max(1, ...rows.map((r) => CATS.reduce((s, c) => s + r[c.key], 0)));
+  const H = 140;
+  const cols = rows.map((r, i) => {
+    const sum = CATS.reduce((s, c) => s + r[c.key], 0);
+    const segs = CATS.filter((c) => r[c.key] > 0).map((c) => `<span style="height:${(r[c.key] / max * H).toFixed(1)}px;background:${c.color}"></span>`).reverse().join('');
+    const tip = `${tipLabel(i)}: ${sum ? duration(sum) : 'nothing'}${sum ? '\n' + CATS.filter((c) => r[c.key] > 0).map((c) => `${c.label} ${duration(r[c.key])}`).join('\n') : ''}`;
+    return `<div class="br-col" data-tip="${esc(tip)}"><div class="br-bars" style="height:${H}px">${segs}</div><div class="br-x">${i % labelEvery === 0 ? esc(labels[i]) : ''}</div></div>`;
+  }).join('');
+  const table = `<details class="br-table"><summary>${icon('table')}Table</summary><table><thead><tr><th></th>${CATS.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${
+    rows.map((r, i) => `<tr><th>${esc(tipLabel(i))}</th>${CATS.map((c) => `<td>${r[c.key] ? duration(r[c.key]) : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></details>`;
+  return `<div class="br-cols" style="--n:${rows.length}">${cols}</div>${table}`;
+}
+
+function list(items, empty, catOf) {
+  if (!items.length) return `<p class="muted small">${esc(empty)}</p>`;
+  const max = items[0].secs || 1;
+  return `<div class="br-list">${items.map((x) => {
+    const c = CAT[catOf ? catOf(x) : 'other'];
+    return `<div class="br-item"><span class="v" title="${esc(x.label)}">${esc(x.label)}</span><span class="muted">${duration(x.secs)}</span>
+      <div class="br-meter"><span style="width:${(x.secs / max * 100).toFixed(1)}%;background:${c.color}"></span></div></div>`;
+  }).join('')}</div>`;
+}
+
+function stat(ic, label, value, sub) {
+  return `<div class="br-stat">${icon(ic)}<div><div class="muted small">${esc(label)}</div><div class="br-big">${esc(value)}</div>${sub ? `<div class="muted small br-sub" title="${esc(sub)}">${esc(sub)}</div>` : ''}</div></div>`;
+}
+
+function render(data, r, limited) {
+  const out = document.getElementById('out');
+  const dev = data.devices.find((d) => d.id === data.device);
+  if (!r.total) {
+    out.innerHTML = `<section class="panel br-empty">${icon('ghost')}<h2>Nothing to judge yet</h2><p class="muted">${esc(dev?.name || 'This PC')} has no activity in this period. Either it was off, or you are suspiciously well-adjusted.</p></section>`;
+    lucide.createIcons();
+    return;
+  }
+  const v = VERDICTS.find((x) => r.score <= x.max);
+  const s = (k) => r.byCat[k] / r.total;
+  const tips = [];
+  if (s('rot') >= 0.1) tips.push(TIPS.rot);
+  if (s('games') >= 0.25) tips.push(TIPS.games);
+  if (s('video') >= 0.3) tips.push(TIPS.video);
+  if (s('chat') >= 0.2) tips.push(TIPS.chat);
+  if (r.night / r.total >= 0.08) tips.push(TIPS.night);
+  if (r.switchesPerHour >= 40) tips.push(TIPS.hop);
+  if (!tips.length) tips.push('Nothing to fix. Screenshot this before the algorithm notices.');
+
+  const period = data.days === 1 ? 'the last 24 hours' : `the last ${data.days} days`;
+  const hourLabel = (h) => `${String(h).padStart(2, '0')}:00`;
+  const dayLabel = (i) => new Date(r.dayKeys[i] * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+  const shortDay = (i) => new Date(r.dayKeys[i] * 1000).toLocaleDateString([], data.days > 7 ? { day: 'numeric' } : { weekday: 'short' });
+
+  out.innerHTML = `
+  <section class="panel br-hero">
+    <div class="br-gauge" style="--p:${r.score}">
+      <div class="br-gauge-in"><div class="br-score">${r.score}</div><div class="muted small">/ 100 rot</div></div>
+    </div>
+    <div class="br-verdict">
+      <h2>${icon(v.icon)}${esc(v.title)}</h2>
+      <p>${esc(v.line)}</p>
+      <p class="muted small">${esc(dev?.name || 'This PC')}, ${esc(period)}: ${duration(r.total)} in front of the screen, ${r.count} stretches.${limited ? ' Only the latest stretches (see the note above).' : ''}</p>
+      <ul class="br-tips">${tips.slice(0, 3).map((t) => `<li>${icon('lightbulb')}${esc(t)}</li>`).join('')}</ul>
+    </div>
+  </section>
+
+  <div class="br-stats">
+    ${stat('hourglass', 'Attention span', duration(r.median), 'median time on one thing before switching')}
+    ${stat('shuffle', 'Switches an hour', r.switchesPerHour ? r.switchesPerHour.toFixed(0) : '–', 'app or tab changes per hour of screen time')}
+    ${stat('moon', 'After midnight', duration(r.night), 'between 00:00 and 05:00')}
+    ${stat('trophy', 'Longest rot stretch', r.longestRot ? duration(r.longestRot.secs) : '–', r.longestRot ? r.longestRot.label : 'no games or feeds')}
+  </div>
+
+  <section class="panel">
+    <h2>${icon('chart-pie')}Where the time went</h2>
+    ${stackedBar(r.byCat, r.total)}
+  </section>
+
+  <section class="panel">
+    <h2>${icon('clock')}By hour of the day</h2>
+    <p class="muted small">All ${esc(period)} added up, local time. Hover a column for the details.</p>
+    ${columns(r.hours, r.hours.map((_, h) => String(h)), hourLabel, 3)}
+  </section>
+
+  ${r.dayKeys.length > 1 ? `<section class="panel">
+    <h2>${icon('calendar-days')}By day</h2>
+    ${columns(r.dayKeys.map((k) => r.days[k]), r.dayKeys.map((_, i) => shortDay(i)), dayLabel, data.days > 7 ? 3 : 1)}
+  </section>` : ''}
+
+  <section class="panel">
+    <h2>${icon('calculator')}How the score adds up</h2>
+    <div class="br-parts">
+      <div class="br-part"><span class="v">Starting point</span><span class="muted small">nobody with a screen starts at zero</span><b>+${r.base}</b></div>
+      ${r.parts.map((p) => `<div class="br-part ${p.pts < 0 ? 'good' : p.pts >= 5 ? 'bad' : ''}"><span class="v">${icon(p.pts < 0 ? 'trending-down' : p.pts >= 0.05 ? 'trending-up' : 'minus')}${esc(p.label)}</span><span class="muted small">${esc(p.why)}</span><b>${p.pts < 0 ? '−' : '+'}${Math.abs(p.pts).toFixed(1)}</b></div>`).join('')}
+      <div class="br-part total"><span class="v">Rot score</span><span class="muted small">kept between 0 and 100</span><b>${r.score}</b></div>
+    </div>
+  </section>
+
+  <div class="br-two">
+    <section class="panel"><h2>${icon('list-ordered')}Top things</h2>${list(r.things.slice(0, 10), 'Nothing yet.', (x) => x.cat)}</section>
+    <section class="panel"><h2>${icon('triangle-alert')}Exhibit A: the rot</h2>${list(r.rotTitles, 'No short-form or skibidi-grade titles found. Suspicious, but congratulations.', () => 'rot')}</section>
+    ${r.games.length ? `<section class="panel"><h2>${icon('gamepad-2')}Roblox games</h2>${list(r.games, '', () => 'games')}</section>` : ''}
+    ${r.tracks.length ? `<section class="panel"><h2>${icon('music')}Soundtrack</h2>${tracksBlock(r.tracks)}</section>` : ''}
+  </div>
+
+  <p class="muted small br-foot">${icon('info')}For fun, not a diagnosis. It sees only what was in front on this PC while someone was logged in: browser tabs by title and address, Roblox by game, other apps by name. A video left playing while you made dinner still counts.</p>`;
+  lucide.createIcons();
+}
+
+function tracksBlock(tracks) {
+  const artists = topBy(tracks.map((t) => ({ ...t, secs: 1 })), (t) => t.artist || t.app || 'Unknown', 5);
+  const rot = tracks.filter((t) => t.slang);
+  return `<p class="small">${tracks.length} track${tracks.length === 1 ? '' : 's'} played${rot.length ? `, <b>${rot.length}</b> of them phonk or brain rot` : ''}.</p>
+    <div class="br-list">${artists.map((a) => `<div class="br-item"><span class="v">${esc(a.label)}</span><span class="muted">${a.n}×</span></div>`).join('')}</div>`;
+}
+
+// ---- tooltip (one for every chart; text only)
+const tip = document.getElementById('tip');
+document.addEventListener('mousemove', (e) => {
+  const el = e.target.closest?.('[data-tip]');
+  if (!el) { tip.classList.add('hidden'); return; }
+  tip.textContent = el.dataset.tip;
+  tip.classList.remove('hidden');
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = `${Math.min(window.innerWidth - w - 8, e.clientX + 14)}px`;
+  tip.style.top = `${Math.max(8, e.clientY - h - 12)}px`;
+});
+
+// ---- data
+let days = 7;
+let device = new URLSearchParams(location.search).get('device') || '';
+
+/** Until the Worker with api/behavior is deployed, fall back to the dashboard's own data (the latest 30 stretches). */
+async function fromDevices() {
+  const res = await fetch(`${API}/devices`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`api/devices: HTTP ${res.status}`);
+  const d = await res.json();
+  const devs = [...d.devices].sort((a, b) => b.last_seen - a.last_seen);
+  const dev = devs.find((x) => x.id === device) || devs[0];
+  const since = d.now - days * DAY;
+  return {
+    now: d.now, days, since, device: dev?.id || '', truncated: false, fallback: true,
+    devices: devs.map((x) => ({ id: x.id, name: x.name, online: x.online })),
+    activity: (dev?.activity || []).filter((a) => a.last_seen >= since).reverse()
+      .map((a) => [a.app, a.detail, a.url, a.place_id ? (a.name || `Game ${a.place_id}`) : '', a.started, a.last_seen]),
+    media: (dev?.media_history || []).filter((m) => m.ts >= since).map((m) => [m.ts, m.title, m.artist, m.app]),
+  };
+}
+
+async function load() {
+  const status = document.getElementById('status');
+  const note = document.getElementById('note');
+  status.textContent = 'loading…';
+  try {
+    const res = await fetch(`${API}/behavior?days=${days}&device=${encodeURIComponent(device)}`, { cache: 'no-store' });
+    if (res.status === 401 || res.status === 403) { location.reload(); return; }
+    const data = res.status === 404 ? await fromDevices() : await res.json();
+    if (!res.ok && res.status !== 404) throw new Error(data.error || `HTTP ${res.status}`);
+    device = data.device;
+    const sel = document.getElementById('device');
+    sel.innerHTML = data.devices.map((d) => `<option value="${esc(d.id)}"${d.id === device ? ' selected' : ''}>${esc(d.name)}${d.online ? '' : ' (offline)'}</option>`).join('');
+    sel.disabled = data.devices.length < 2;
+    note.classList.toggle('hidden', !data.fallback && !data.truncated);
+    note.innerHTML = data.fallback
+      ? `${icon('info')}This server does not have the history endpoint yet, so only the latest 30 stretches per PC are scored. Deploy the Worker (<code>python3 cc/tools/deploy_worker.py</code>) for the full ${days === 1 ? '24 hours' : days + ' days'}.`
+      : data.truncated ? `${icon('info')}Too much activity to load it all: only the oldest 50,000 stretches are scored. Pick a shorter period.` : '';
+    if (!data.devices.length) {
+      document.getElementById('out').innerHTML = `<section class="panel br-empty">${icon('monitor-off')}<h2>No PCs yet</h2><p class="muted">Add one on the dashboard first.</p></section>`;
+      status.textContent = '';
+      lucide.createIcons();
+      return;
+    }
+    const r = analyze(data);
+    render(data, r, !!data.fallback);
+    status.textContent = `updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  } catch (e) {
+    status.textContent = 'cannot reach the API';
+    console.warn(e);
+  }
+  lucide.createIcons();
+}
+
+document.getElementById('device').addEventListener('change', (e) => {
+  device = e.target.value;
+  history.replaceState(null, '', `?device=${encodeURIComponent(device)}`);
+  load();
+});
+document.getElementById('range').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-days]');
+  if (!b) return;
+  days = Number(b.dataset.days);
+  document.querySelectorAll('#range .tab').forEach((t) => t.classList.toggle('active', t === b));
+  load();
+});
+
+lucide.createIcons();
+load();

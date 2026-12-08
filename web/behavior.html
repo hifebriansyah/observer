@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Am I brain rot? · Command Center</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/lucide@1.88.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand home" href="./" title="Back to the dashboard"><i data-lucide="radar"></i><h1>Command Center</h1></a>
+  <div class="summary"><i data-lucide="brain"></i> Am I brain rot?</div>
+  <a class="btn ghost" href="./"><i data-lucide="arrow-left"></i>Dashboard</a>
+</header>
+
+<div class="br-controls">
+  <label class="br-field"><i data-lucide="monitor"></i><select id="device" aria-label="PC"></select></label>
+  <div class="tabs br-range" id="range" role="group" aria-label="Period">
+    <button class="tab" data-days="1">24 hours</button>
+    <button class="tab active" data-days="7">7 days</button>
+    <button class="tab" data-days="30">30 days</button>
+  </div>
+  <span class="muted small" id="status">loading…</span>
+</div>
+
+<p class="panel br-note hidden" id="note"></p>
+
+<main class="br" id="out"></main>
+
+<div class="br-tip hidden" id="tip" role="tooltip"></div>
+
+<script src="behavior.js"></script>
+</body>
+</html>

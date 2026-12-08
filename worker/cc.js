@@ -1,0 +1,462 @@
+// cc.situs.id: the command center. Windows PCs run an agent (agents/cc-agent.ps1) that syncs here every 10 seconds;
+// the owner watches and controls them from the dashboard (web/).
+//
+//   GET  /                       dashboard            owner (situs.id Google sign-in + OWNER_EMAILS); else to the sign-in page
+//   GET  /app.js, /style.css     dashboard files      owner
+//   GET  /behavior               "Am I brain rot?" page (behavior.js scores one PC's activity in the browser)   owner
+//   GET  /api/devices            all devices          owner
+//   GET  /api/behavior?device=&days=   one PC's activity and tracks over the last 1-30 days (default: latest PC, 7)   owner
+//   POST /api/command            {device, action, arg}            owner; queue close | kill | open | media
+//   POST /api/rename             {id, name}                       owner
+//   POST /api/delete             {id}                             owner
+//   POST /api/install-code       -> {code, expires}               owner; one-time code for /i/<code>
+//   GET  /i/<code>               installer with the agent key     anyone with a valid unused code (10 minutes, once)
+//   GET  /agent/cc-agent.ps1, /agent/wsl-status.sh                public (no secrets in them)
+//   POST /api/sync               agent: report + results in, commands out          Authorization: Bearer AGENT_KEY
+//
+// Owner POSTs must come from https://cc.situs.id with a JSON body, so another site cannot send commands in the owner's name.
+// Commands are fixed actions only; "open" accepts only an app id from that PC's own Start menu list.
+import PAGE from "./index.html";
+import APP_JS from "./app.js.txt";
+import BEHAVIOR_PAGE from "./behavior.html";
+import BEHAVIOR_JS from "./behavior.js.txt";
+import STYLE from "./style.css.txt";
+import AGENT from "./cc-agent.ps1.txt";
+import WSL_STATUS from "./wsl-status.sh.txt";
+
+const ORIGIN = "https://cc.situs.id";
+const AGENT_VERSION = /\$AgentVersion = '([^']+)'/.exec(AGENT)?.[1] ?? "";  // agents running another version update themselves
+const LOGIN = `https://auth.situs.id/login?return=${encodeURIComponent(ORIGIN + "/")}`;
+const SESSION = "situs_session";
+const SYNC_SECONDS = 10;         // how often agents sync
+const ONLINE_SECONDS = 45;       // "online" = synced within this window
+const HISTORY_EVERY = 60;        // one history row a minute per device
+const KEEP_SECONDS = 86400;      // history and commands are kept 24 hours
+const ROBLOX_SESSION_GAP = 300;  // the same game reported again within 5 minutes is one session
+const ACTIVITY_GAP = 120;        // the same app/tab/game reported again within 2 minutes is one stretch
+const ACTIVITY_SHOWN = 30;       // stretches per device the dashboard receives
+const MEDIA_SHOWN = 15;          // tracks per device the dashboard receives
+const BEHAVIOR_MAX_DAYS = 30;    // the brain rot page looks back at most this far
+const BEHAVIOR_MAX_ROWS = 50000; // activity stretches it receives at most
+const COMMAND_TIMEOUT = 120;
+const CODE_SECONDS = 600;
+const MAX_BODY = 262144;
+const MEDIA = { playpause: "Play/pause", next: "Next track", previous: "Previous track" };
+const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const PROC_RE = /^[A-Za-z0-9 ._()+-]{1,100}$/;
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I
+
+const enc = new TextEncoder();
+const now = () => Math.floor(Date.now() / 1000);
+
+// ---- the shared situs.id session (same format as auth.situs.id: base64url(payload) "." base64url(HMAC-SHA256))
+const unb64url = (s) => Uint8Array.from(atob(String(s).replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(String(s).length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+async function verifySession(value, secret) {
+  try {
+    const [body, sig] = String(value).split(".");
+    if (!body || !sig || !secret) return null;
+    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify("HMAC", key, unb64url(sig), enc.encode(body)))) return null;
+    const p = JSON.parse(new TextDecoder().decode(unb64url(body)));
+    return p.exp * 1000 > Date.now() && p.email ? p : null;
+  } catch { return null; }
+}
+const cookieValue = (header, name) => (header ?? "").split(/;\s*/).map((c) => c.split(/=(.*)/s)).find(([k]) => k === name)?.[1] ?? "";
+
+async function whoIs(request, env) {
+  const user = await verifySession(cookieValue(request.headers.get("Cookie"), SESSION), env.SESSION_SECRET);
+  if (!user) return { user: null, owner: false };
+  const owners = String(env.OWNER_EMAILS || "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+  return { user, owner: owners.includes(String(user.email).toLowerCase()) };
+}
+
+async function sameSecret(given, secret) {
+  if (!given || !secret) return false;
+  const [a, b] = await Promise.all([given, secret].map((s) => crypto.subtle.digest("SHA-256", enc.encode(s))));
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+// ---- responses
+const SECURITY = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "same-origin",
+  "Cache-Control": "no-store",
+};
+const CSP = "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+  "connect-src 'self' https://auth.situs.id; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...SECURITY, "Content-Type": "application/json; charset=utf-8" } });
+const text = (body, type, status = 200, extra = {}) => new Response(body, { status, headers: { ...SECURITY, "Content-Type": type, ...extra } });
+
+async function readJson(request, max = MAX_BODY) {
+  const raw = await request.text();
+  if (raw.length > max) throw Object.assign(new Error("body too large"), { status: 413 });
+  try {
+    const v = JSON.parse(raw.replace(/^﻿/, ""));
+    if (v && typeof v === "object") return v;
+  } catch {}
+  throw Object.assign(new Error("invalid json"), { status: 400 });
+}
+
+const limited = async (env, key) => env.LIMITER ? !(await env.LIMITER.limit({ key })).success : false;
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method;
+    // Plain http:// carries the install code, the installer (with the agent key) and the session in the clear: always https.
+    if (url.protocol === "http:") {
+      url.protocol = "https:";
+      return method === "GET" || method === "HEAD" ? Response.redirect(url.href, 301) : json({ error: "use https" }, 400);
+    }
+    try {
+      // ---- agents
+      if (path === "/api/sync" && method === "POST") return await sync(request, env, ctx);
+      if (path === "/agent/cc-agent.ps1" && method === "GET") return text(AGENT, "text/plain; charset=utf-8");
+      if (path === "/agent/wsl-status.sh" && method === "GET") return text(WSL_STATUS, "text/plain; charset=utf-8");
+      if (path.startsWith("/i/") && method === "GET") return await installByCode(request, env, path.slice(3));
+
+      // ---- owner
+      const who = await whoIs(request, env);
+      const page = { "/": PAGE, "/behavior": BEHAVIOR_PAGE }[path];
+      if (page && method === "GET") {
+        if (!who.user) return Response.redirect(path === "/" ? LOGIN : `https://auth.situs.id/login?return=${encodeURIComponent(ORIGIN + path)}`, 302);
+        if (!who.owner) return text(forbiddenPage(who.user.email), "text/html; charset=utf-8", 403, { "Content-Security-Policy": CSP });
+        return text(page, "text/html; charset=utf-8", 200, { "Content-Security-Policy": CSP });
+      }
+      if (!who.owner) return json({ error: who.user ? "not allowed" : "sign in first" }, who.user ? 403 : 401);
+      if (method === "GET") {
+        if (path === "/app.js") return text(APP_JS, "text/javascript; charset=utf-8");
+        if (path === "/style.css") return text(STYLE, "text/css; charset=utf-8");
+        if (path === "/behavior.js") return text(BEHAVIOR_JS, "text/javascript; charset=utf-8");
+        if (path === "/api/devices") return await devices(env, who.user);
+        if (path === "/api/behavior") return await behavior(env, url);
+      }
+      if (method === "POST" && path.startsWith("/api/")) {
+        // Only the dashboard itself may change things: right Origin and a JSON body (no cross-site form posts).
+        if (request.headers.get("Origin") !== ORIGIN || !String(request.headers.get("Content-Type")).startsWith("application/json")) {
+          return json({ error: "bad origin" }, 403);
+        }
+        const body = await readJson(request, 8192);
+        if (path === "/api/command") return await command(env, body, who.user);
+        if (path === "/api/rename") return await rename(env, body);
+        if (path === "/api/delete") return await remove(env, body);
+        if (path === "/api/install-code") return await newInstallCode(env, who.user);
+      }
+      return json({ error: "not found" }, 404);
+    } catch (e) {
+      if (e.status) return json({ error: e.message }, e.status);
+      console.error(e);
+      return json({ error: "server error" }, 500);
+    }
+  },
+};
+
+function forbiddenPage(email) {
+  const safe = String(email).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Command Center</title>
+<body style="background:#0d1117;color:#e6edf3;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0">
+<div style="text-align:center"><h1 style="font-size:18px">Not allowed</h1><p style="color:#8b949e">${safe} cannot open this page.</p>
+<p><a style="color:#58a6ff" href="https://auth.situs.id/login?return=${encodeURIComponent(ORIGIN + "/")}">Sign in with another account</a></p></div></body>`;
+}
+
+// ---- agent sync: report and command results in, pending commands out
+async function sync(request, env, ctx) {
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  const auth = request.headers.get("Authorization") || "";
+  if (!(await sameSecret(auth.replace(/^Bearer\s+/i, ""), env.AGENT_KEY))) {
+    await limited(env, `agent:${ip}`);
+    return json({ error: "bad key" }, 401);
+  }
+  const body = await readJson(request);
+  const id = String(body.id ?? "");
+  if (!ID_RE.test(id)) return json({ error: "invalid id" }, 400);
+  const t = now();
+  const db = env.DB;
+  const stmts = [];
+  let robloxAt = -1, robloxPlace = "";
+
+  for (const r of Array.isArray(body.results) ? body.results : []) {
+    if (!r || !Number.isInteger(Number(r.id))) continue;
+    stmts.push(db.prepare("UPDATE commands SET status = ?, result = ?, done_at = ? WHERE id = ? AND device = ? AND status = 'sent'")
+      .bind(r.ok ? "done" : "failed", String(r.message ?? "").slice(0, 300), t, Number(r.id), id));
+  }
+
+  const report = body.report && typeof body.report === "object" ? body.report : null;
+  if (report) {
+    const name = String(report.name || report.hostname || id).trim().slice(0, 64) || id;
+    const startApps = Array.isArray(body.start_apps)
+      ? JSON.stringify(body.start_apps.filter((a) => a && typeof a.id === "string" && typeof a.name === "string").slice(0, 2000)
+          .map((a) => ({ id: a.id.slice(0, 300), name: a.name.slice(0, 200) })))
+      : null;
+    stmts.push(db.prepare(`INSERT INTO devices (id, name, first_seen, last_seen, remote_ip, report, start_apps)
+        VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)
+        ON CONFLICT(id) DO UPDATE SET last_seen = ?3, remote_ip = ?4, report = ?5, start_apps = COALESCE(?6, start_apps)`)
+      .bind(id, name, t, ip, JSON.stringify(report), startApps));
+    // One history row a minute.
+    const memPct = report.mem?.total > 0 ? Math.round(1000 * report.mem.used / report.mem.total) / 10 : null;
+    const gpuTemps = (Array.isArray(report.gpus) ? report.gpus : []).map((g) => g?.temp).filter((v) => typeof v === "number");
+    stmts.push(db.prepare(`INSERT INTO history (device, ts, cpu, mem, temp, gpu_temp)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT hist_at FROM devices WHERE id = ?1) <= ?2 - ?7`)
+      .bind(id, t, num(report.cpu), memPct, mainTemp(report), gpuTemps.length ? Math.max(...gpuTemps) : null, HISTORY_EVERY - 5));
+    stmts.push(db.prepare("UPDATE devices SET hist_at = ?2 WHERE id = ?1 AND hist_at <= ?2 - ?3").bind(id, t, HISTORY_EVERY - 5));
+    // Media history: a row when a different track starts playing (same title, artist and app as the last row is skipped).
+    const m = report.media;
+    if (m && m.playing === true && typeof m.title === "string" && m.title.trim()) {
+      const title = m.title.trim().slice(0, 200), artist = String(m.artist ?? "").trim().slice(0, 200), app = String(m.app ?? "").trim().slice(0, 100);
+      stmts.push(db.prepare(`INSERT INTO media_history (device, ts, title, artist, app)
+          SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+            SELECT 1 FROM media_history WHERE device = ?1 AND title = ?3 AND artist = ?4 AND app = ?5
+              AND ts = (SELECT MAX(ts) FROM media_history WHERE device = ?1))`)
+        .bind(id, t, title, artist, app));
+    }
+    // Roblox: one row per play session (same game, gaps under 5 minutes).
+    const rb = report.roblox;
+    if (rb && /^\d{1,15}$/.test(String(rb.place_id ?? ""))) {
+      const place = String(rb.place_id);
+      const latest = "(SELECT MAX(id) FROM roblox_history WHERE device = ?1)";
+      robloxAt = stmts.length;
+      stmts.push(db.prepare(`INSERT INTO roblox_history (device, place_id, started, last_seen)
+          SELECT ?1, ?3, ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM roblox_history WHERE id = ${latest} AND place_id = ?3 AND last_seen >= ?2 - ?4)`)
+        .bind(id, t, place, ROBLOX_SESSION_GAP));
+      stmts.push(db.prepare(`UPDATE roblox_history SET last_seen = ?2 WHERE id = ${latest} AND place_id = ?3 AND last_seen >= ?2 - ?4`)
+        .bind(id, t, place, ROBLOX_SESSION_GAP));
+      robloxPlace = place;
+    }
+    // Activity: what is in front. Browsers keep the tab title, Roblox the game; other apps keep only the app name.
+    const a = activityOf(report);
+    if (a) {
+      const latest = "(SELECT MAX(id) FROM activity WHERE device = ?1)";
+      const same = `id = ${latest} AND app = ?3 AND detail = ?4 AND place_id = ?5 AND url = ?7 AND last_seen >= ?2 - ?6`;
+      stmts.push(db.prepare(`INSERT INTO activity (device, app, detail, place_id, url, started, last_seen)
+          SELECT ?1, ?3, ?4, ?5, ?7, ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM activity WHERE ${same})`).bind(id, t, a.app, a.detail, a.place, ACTIVITY_GAP, a.url));
+      stmts.push(db.prepare(`UPDATE activity SET last_seen = ?2 WHERE ${same}`).bind(id, t, a.app, a.detail, a.place, ACTIVITY_GAP, a.url));
+    }
+  } else {
+    stmts.push(db.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").bind(t, id));
+  }
+
+  stmts.push(expireStmt(db, t));
+  // Hand out pending commands and mark them sent in the same batch (a batch runs as one transaction).
+  stmts.push(db.prepare("SELECT id, action, arg FROM commands WHERE device = ? AND status = 'pending' ORDER BY id").bind(id));
+  stmts.push(db.prepare("UPDATE commands SET status = 'sent', sent_at = ? WHERE device = ? AND status = 'pending'").bind(t, id));
+  const results = await db.batch(stmts);
+  const commands = results[results.length - 2].results.map((c) => ({ id: c.id, action: c.action, arg: c.arg }));
+
+  // A new Roblox session started: look the game name up once (public Roblox API), without delaying the agent.
+  if (robloxAt >= 0 && results[robloxAt].meta.changes) ctx.waitUntil(lookupGame(db, robloxPlace).catch((e) => console.error("roblox lookup", e)));
+
+  if (Math.random() < 0.01) {
+    ctx.waitUntil(db.batch([
+      db.prepare("DELETE FROM history WHERE ts < ?").bind(t - KEEP_SECONDS),
+      db.prepare("DELETE FROM commands WHERE created < ?").bind(t - KEEP_SECONDS),
+      db.prepare("DELETE FROM install_codes WHERE expires < ?").bind(t - KEEP_SECONDS),
+    ]));
+  }
+  return json({ commands, interval: SYNC_SECONDS, agent: AGENT_VERSION });
+}
+
+const BROWSERS = [[/chrome/i, "Chrome", /\s-\sGoogle Chrome$/i], [/edge/i, "Edge", /\s-\sMicrosoft.{0,2}Edge$/i], [/firefox/i, "Firefox", /\s[-—]\sMozilla Firefox$/i],
+  [/brave/i, "Brave", /\s-\sBrave$/i], [/opera/i, "Opera", /\s-\sOpera$/i], [/vivaldi/i, "Vivaldi", /\s-\sVivaldi$/i]];
+/** The page address the agent read from the address bar: http(s) only, no login, no query string or fragment (search words and tokens stay out). */
+function cleanUrl(raw) {
+  const v = String(raw ?? "").trim();
+  if (!v || /\s/.test(v)) return "";
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : `https://${v}`);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    return (u.origin + u.pathname).slice(0, 300);
+  } catch { return ""; }
+}
+/** What is in front: {app, detail, place}. Tab title for browsers, the game for Roblox, the app name only for the rest. */
+function activityOf(report) {
+  const f = report.focus;
+  const app = String(f?.app ?? "").trim().slice(0, 100);
+  if (!app) return null;
+  const title = String(f?.title ?? "").trim();
+  if (/roblox/i.test(app)) {
+    const place = /^\d{1,15}$/.test(String(report.roblox?.place_id ?? "")) ? String(report.roblox.place_id) : "";
+    return { app: "Roblox", detail: "", place, url: "" };
+  }
+  const b = BROWSERS.find(([re]) => re.test(app));
+  if (b) {
+    const tab = title.replace(b[2], "").replace(/\sand \d+ more pages?(\s-\s(Personal|Work|Profile \d+))?$/i, "").replace(/\s-\s(Personal|Work|Profile \d+)$/i, "").trim();
+    return { app: b[1], detail: tab.slice(0, 200), place: "", url: cleanUrl(f?.url) };
+  }
+  return { app, detail: "", place: "", url: "" };
+}
+
+async function lookupGame(db, place) {
+  if (await db.prepare("SELECT 1 FROM roblox_games WHERE place_id = ?").bind(place).first()) return;
+  const get = async (u) => { const r = await fetch(u, { headers: { Accept: "application/json" } }); return r.ok ? r.json() : null; };
+  const uni = await get(`https://apis.roblox.com/universes/v1/places/${place}/universe`);
+  if (!uni?.universeId) return;
+  const game = await get(`https://games.roblox.com/v1/games?universeIds=${uni.universeId}`);
+  const name = String(game?.data?.[0]?.name ?? "").slice(0, 200);
+  if (name) await db.prepare("INSERT OR REPLACE INTO roblox_games (place_id, name, fetched) VALUES (?, ?, ?)").bind(place, name, now()).run();
+}
+
+const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);
+/** Hottest thermal zone that is known to change; else the hottest of all. */
+function mainTemp(r) {
+  const zones = (Array.isArray(r.temps) ? r.temps : []).filter((z) => typeof z?.c === "number");
+  if (!zones.length) return null;
+  const live = zones.filter((z) => z.live);
+  return Math.max(...(live.length ? live : zones).map((z) => z.c));
+}
+const expireStmt = (db, t) => db.prepare(`UPDATE commands SET status = 'failed', done_at = ?1, result = CASE status
+    WHEN 'pending' THEN 'Timed out: the PC did not pick it up (offline or logged out?)' ELSE 'Timed out: the PC did not answer' END
+  WHERE status IN ('pending', 'sent') AND created < ?2`).bind(t, t - COMMAND_TIMEOUT);
+
+// ---- dashboard data
+async function devices(env, user) {
+  const db = env.DB;
+  const t = now();
+  const [, devs, hist, cmds, tracks, rbx, acts] = await db.batch([
+    expireStmt(db, t),
+    db.prepare("SELECT id, name, first_seen, last_seen, remote_ip, report, start_apps FROM devices ORDER BY name COLLATE NOCASE"),
+    db.prepare("SELECT device, ts, cpu, mem, temp, gpu_temp FROM history WHERE ts > ? ORDER BY ts").bind(t - 3600),
+    db.prepare("SELECT id, device, action, arg, label, status, result, by_email, created, done_at FROM commands WHERE created > ? ORDER BY id DESC LIMIT 500").bind(t - KEEP_SECONDS),
+    db.prepare(`SELECT device, ts, title, artist, app FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY device ORDER BY ts DESC) AS n FROM media_history
+      ) WHERE n <= ?1 ORDER BY device, ts DESC`).bind(MEDIA_SHOWN),
+    db.prepare(`SELECT device, place_id, started, last_seen, name FROM (
+        SELECT h.*, g.name, ROW_NUMBER() OVER (PARTITION BY h.device ORDER BY h.id DESC) AS n
+        FROM roblox_history h LEFT JOIN roblox_games g ON g.place_id = h.place_id
+      ) WHERE n <= ?1 ORDER BY device, started DESC`).bind(MEDIA_SHOWN),
+    db.prepare(`SELECT device, app, detail, place_id, url, started, last_seen, name FROM (
+        SELECT a.*, g.name, ROW_NUMBER() OVER (PARTITION BY a.device ORDER BY a.id DESC) AS n
+        FROM activity a LEFT JOIN roblox_games g ON g.place_id = a.place_id
+      ) WHERE n <= ?1 ORDER BY device, started DESC`).bind(ACTIVITY_SHOWN),
+  ]);
+  const out = devs.results.map((d) => ({
+    id: d.id, name: d.name, first_seen: d.first_seen, last_seen: d.last_seen, remote_ip: d.remote_ip,
+    online: t - d.last_seen <= ONLINE_SECONDS,
+    report: safeParse(d.report, {}),
+    start_apps: safeParse(d.start_apps, []),
+    history: hist.results.filter((h) => h.device === d.id).map(({ device, ...h }) => h),
+    commands: cmds.results.filter((c) => c.device === d.id).slice(0, 6).map(({ device, ...c }) => c),
+    activity: acts.results.filter((x) => x.device === d.id).map(({ device, ...x }) => x),
+    roblox_history: rbx.results.filter((x) => x.device === d.id).map(({ device, ...x }) => x),
+    media_history: tracks.results.filter((x) => x.device === d.id).map(({ device, ...x }) => x),
+  }));
+  return json({ now: t, me: { email: user.email, name: user.name, picture: user.picture }, devices: out });
+}
+// ---- the brain rot page: one PC's raw activity stretches and tracks; behavior.js classifies and scores them
+async function behavior(env, url) {
+  const db = env.DB;
+  const t = now();
+  const days = Math.min(BEHAVIOR_MAX_DAYS, Math.max(1, Math.floor(Number(url.searchParams.get("days")) || 7)));
+  const since = t - days * 86400;
+  const devs = (await db.prepare("SELECT id, name, last_seen FROM devices ORDER BY last_seen DESC").all()).results;
+  const asked = String(url.searchParams.get("device") ?? "");
+  const device = devs.find((d) => d.id === asked)?.id ?? devs[0]?.id ?? "";
+  const [acts, tracks] = device ? await db.batch([
+    db.prepare(`SELECT a.app, a.detail, a.url, a.place_id, g.name, a.started, a.last_seen
+        FROM activity a LEFT JOIN roblox_games g ON g.place_id = a.place_id
+        WHERE a.device = ?1 AND a.last_seen >= ?2 ORDER BY a.id LIMIT ?3`).bind(device, since, BEHAVIOR_MAX_ROWS + 1),
+    db.prepare("SELECT ts, title, artist, app FROM media_history WHERE device = ? AND ts >= ? ORDER BY ts LIMIT 5000").bind(device, since),
+  ]) : [{ results: [] }, { results: [] }];
+  return json({
+    now: t, days, since, device,
+    devices: devs.map((d) => ({ id: d.id, name: d.name, online: t - d.last_seen <= ONLINE_SECONDS })),
+    truncated: acts.results.length > BEHAVIOR_MAX_ROWS,
+    // Arrays, not objects: a month of stretches is thousands of rows.
+    activity: acts.results.slice(0, BEHAVIOR_MAX_ROWS).map((a) => [a.app, a.detail, a.url, a.place_id ? (a.name || `Game ${a.place_id}`) : "", a.started, a.last_seen]),
+    media: tracks.results.map((m) => [m.ts, m.title, m.artist, m.app]),
+  });
+}
+
+function safeParse(s, fallback) { try { return s ? JSON.parse(s) : fallback; } catch { return fallback; } }
+
+async function command(env, body, user) {
+  const device = String(body.device ?? ""), action = String(body.action ?? ""), arg = String(body.arg ?? "");
+  const dev = await env.DB.prepare("SELECT name, report, start_apps FROM devices WHERE id = ?").bind(device).first();
+  if (!dev) return json({ error: "unknown device" }, 404);
+  let label;
+  if (action === "close" || action === "kill") {
+    if (!PROC_RE.test(arg)) return json({ error: "invalid process name" }, 400);
+    const app = (safeParse(dev.report, {}).apps || []).find((a) => a && a.proc === arg);
+    label = `${action === "kill" ? "Force close" : "Close"} ${app?.name || arg}`;
+  } else if (action === "open") {
+    const app = safeParse(dev.start_apps, []).find((a) => a.id === arg);
+    if (!app) return json({ error: "not in this PC's app list" }, 400);
+    label = `Open ${app.name}`;
+  } else if (action === "media") {
+    if (!MEDIA[arg]) return json({ error: "invalid media action" }, 400);
+    label = MEDIA[arg];
+  } else {
+    return json({ error: "unknown action" }, 400);
+  }
+  const res = await env.DB.prepare("INSERT INTO commands (device, action, arg, label, by_email, created) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(device, action, arg, label, user.email, now()).run();
+  return json({ ok: true, id: res.meta.last_row_id });
+}
+
+async function rename(env, body) {
+  const name = String(body.name ?? "").trim().slice(0, 64);
+  if (!name) return json({ error: "empty name" }, 400);
+  await env.DB.prepare("UPDATE devices SET name = ? WHERE id = ?").bind(name, String(body.id ?? "")).run();
+  return json({ ok: true });
+}
+
+async function remove(env, body) {
+  const id = String(body.id ?? "");
+  await env.DB.batch(["devices WHERE id", "history WHERE device", "commands WHERE device", "media_history WHERE device", "roblox_history WHERE device", "activity WHERE device"]
+    .map((w) => env.DB.prepare(`DELETE FROM ${w} = ?`).bind(id)));
+  return json({ ok: true });
+}
+
+// ---- install codes
+async function newInstallCode(env, user) {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  const code = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+  const expires = now() + CODE_SECONDS;
+  await env.DB.prepare("INSERT INTO install_codes (code, expires, by_email) VALUES (?, ?, ?)").bind(code, expires, user.email).run();
+  return json({ code, expires, command: `irm ${ORIGIN}/i/${code} | iex` });
+}
+
+async function installByCode(request, env, raw) {
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  if (await limited(env, `code:${ip}`)) return text("Too many attempts, wait a minute.\n", "text/plain; charset=utf-8", 429);
+  const code = raw.toUpperCase();
+  if (!/^[A-Z0-9]{8}$/.test(code)) return text("Write-Error 'Invalid install code'\n", "text/plain; charset=utf-8", 404);
+  // Use the code: only succeeds once, and only before it expires.
+  const res = await env.DB.prepare("UPDATE install_codes SET used = 1 WHERE code = ? AND used = 0 AND expires > ?").bind(code, now()).run();
+  if (!res.meta.changes) return text("Write-Error 'This install code is used or expired. Make a new one on cc.situs.id.'\n", "text/plain; charset=utf-8", 404);
+  return text(installer(env.AGENT_KEY), "text/plain; charset=utf-8");
+}
+
+function installer(key) {
+  const k = String(key).replace(/'/g, "''");
+  return `# Command center agent installer for Windows. Run as the PC's normal user.
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$server = '${ORIGIN}'
+$dir = Join-Path $env:LOCALAPPDATA 'cc-agent'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+foreach ($f in 'cc-agent.ps1', 'wsl-status.sh') { Invoke-WebRequest -UseBasicParsing "$server/agent/$f" -OutFile (Join-Path $dir $f) }
+$cfgPath = Join-Path $dir 'config.json'
+$id = $null
+if (Test-Path $cfgPath) { try { $id = (Get-Content $cfgPath -Raw | ConvertFrom-Json).id } catch {} }
+if (-not $id) { $id = [guid]::NewGuid().ToString('N') }
+@{ servers = @($server); key = '${k}'; id = $id; name = $env:COMPUTERNAME } | ConvertTo-Json | Set-Content -Path $cfgPath -Encoding ascii
+# Only this user may read the key.
+icacls $cfgPath /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$ps = "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+$arg = "--headless \`"$ps\`" -NoProfile -ExecutionPolicy Bypass -File \`"$(Join-Path $dir 'cc-agent.ps1')\`""
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\\System32\\conhost.exe" -Argument $arg
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
+$principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'CC Agent' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Reports to cc.situs.id' -Force | Out-Null
+Stop-ScheduledTask -TaskName 'CC Agent' -ErrorAction SilentlyContinue
+# Stopping the task only ends conhost; also stop any agent still running from an earlier install.
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*cc-agent.ps1*' -and $_.ProcessId -ne $PID } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-ScheduledTask -TaskName 'CC Agent'
+"Installed. $env:COMPUTERNAME now reports to cc.situs.id while you are logged in."
+`;
+}

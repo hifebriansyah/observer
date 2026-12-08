@@ -1,0 +1,31 @@
+{
+  // The command center Worker (worker/cc.js). Deployed by: python3 cc/tools/deploy_worker.py
+  "name": "cc-worker",
+  "main": "cc.js",
+  "compatibility_date": "2025-09-01",
+  // Attached by the deploy, which also turns the workers.dev address off.
+  "domain": "cc.situs.id",
+  // D1 database "cc"; its id is in db/d1.json (written by tools/setup_db.py).
+  "d1": { "binding": "DB", "name": "cc" },
+  // Files bundled as text modules next to cc.js (path relative to cc/).
+  "text_modules": {
+    "index.html": "web/index.html",
+    "app.js.txt": "web/app.js",
+    "style.css.txt": "web/style.css",
+    "behavior.html": "web/behavior.html",
+    "behavior.js.txt": "web/behavior.js",
+    "cc-agent.ps1.txt": "agents/cc-agent.ps1",
+    "wsl-status.sh.txt": "agents/wsl-status.sh"
+  },
+  // Only these Google accounts (signed in through auth.situs.id) may open and control the dashboard.
+  "vars": {
+    "OWNER_EMAILS": "hifebriansyah@gmail.com"
+  },
+  // Secrets, copied from .env by the deploy and never printed:
+  //   SITUS_SESSION_SECRET (auth/.env) -> SESSION_SECRET, to read the shared situs.id sign-in cookie
+  //   CC_AGENT_KEY (made in cc/.env on the first deploy) -> AGENT_KEY, what the PC agents authenticate with
+  // Install codes and failed agent logins: at most 20 a minute from one IP address.
+  "ratelimits": [
+    { "name": "LIMITER", "namespace_id": "3411", "simple": { "limit": 20, "period": 60 } }
+  ]
+}

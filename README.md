@@ -1,0 +1,136 @@
+# cc.situs.id — Command Center
+
+A dashboard on Cloudflare (Worker + D1, free plan) that monitors and controls registered **Windows** PCs from anywhere.
+
+Repo: [hifebriansyah/observer](https://github.com/hifebriansyah/observer) (this folder, `for-fun/cc/`; branch `main`). `.env` with the
+agent key is git-ignored; the deploy tools still read `for-fun/.env` and `auth/.env` from outside the repo.
+
+Open **https://cc.situs.id/**. It asks for the shared situs.id Google sign-in (auth.situs.id), and only the accounts in
+`OWNER_EMAILS` (worker/cc.jsonc, now `hifebriansyah@gmail.com`) get in. Everyone else gets "Not allowed".
+
+## What it shows per PC
+
+- Online / offline and last seen (online = synced within 45 seconds)
+- Focused app and window title, open apps, now-playing media (title, artist, app, playing or paused)
+- Health: CPU, memory, every fixed disk, battery, uptime, LAN IP, OS
+- CPU temperature: the hottest ACPI thermal zone that changes (a firmware sensor near the CPU, not per core; readable without admin)
+- NVIDIA GPU temperature, load and memory via `nvidia-smi` (every 60 seconds, since each query can wake a laptop GPU)
+- Recently played: the last 15 tracks per PC (title, artist, app), saved when a new track starts playing and kept forever
+- Roblox games: which game is being played and for how long, one row per play session, kept forever. The agent reads the game's place id from the Roblox client log (`%LOCALAPPDATA%\Roblox\logs`) and the Worker looks the name up once from Roblox's public API. Needs agent `win-2.1` or newer (`win-2.2` adds the browser page links, `win-2.4` reads the whole Roblox log incrementally): reinstall with a new install code on each PC.
+- What they used: what was in front, one line per stretch with its length, kept forever. Browsers show `Chrome: <tab title>`, a link to the page when the agent could read the address bar (UI Automation; saved without the query string, so search words and tokens are not kept) (Chrome, Edge, Firefox, Brave, Opera, Vivaldi; only the tab in front), Roblox shows `Roblox game: <game name>`, every other app shows only its name (no window titles). A stretch continues while the same thing is reported within 2 minutes.
+- Graph of the last hour: CPU %, memory %, CPU °C, GPU °C (one point a minute)
+- Services: Windows `sshd`, IIS, MySQL and Apache if present, plus WSL services when WSL is installed
+- Sites: each `/var/www/<folder>` in WSL as `<folder>.<domain>.local`, with HTTP status and git commit (WSL only)
+
+## Am I brain rot?
+
+**Am I brain rot?** in the dashboard header opens `/behavior` (locally http://localhost/for-fun/cc/behavior): a just-for-fun score of
+how rotted one PC's screen time is, from the same *What they used* stretches and *Recently played* tracks. Pick the PC and 24 hours,
+7 days or 30 days.
+
+- Every stretch goes into one of six groups: work & learning, short-form & feeds (TikTok, Reels, YouTube Shorts, X, Reddit…), video &
+  streams, games (Roblox and other games), chat, everything else. The rules are lists of sites and app names at the top of `web/behavior.js`;
+  a tab title with brain rot words (skibidi, rizz, sigma, tung tung sahur…) counts as short-form.
+- A video or an unlisted page whose tab title has study words (tutorial, lecture, math, python, belajar, soal, pembahasan, materi,
+  rumus, kelas 10, UTBK…) counts as work & learning, so a math lecture on YouTube or a Google search for a formula is study. Not when
+  the title is about a game (Roblox, obby, Minecraft…), and brain rot words win over study words.
+- Score 0–100: a start of 25, plus points for short-form, games, video, chat, time between 00:00 and 05:00, hopping between apps
+  (more than 20 switches an hour) and brain rot words in titles and tracks, minus points for work & learning. The page lists every part, then a
+  verdict from *Big brain* to *Fully brainrotted* with a tip or two.
+- Also shown: attention span (median time on one thing), switches an hour, time after midnight, the longest game or feed stretch,
+  time by category, by hour of the day and by day (hover for details, *Table* for the numbers), the top things, the rot titles, Roblox games
+  and the soundtrack.
+- Hours and days are in the browser's local time. It sees only what was in front while someone was logged in, so a video left playing counts.
+- The Worker only hands out the rows (`GET /api/behavior?device=&days=`, at most 30 days and 50,000 stretches); the sorting and scoring
+  happen in the browser. A rule change shows locally on reload; cc.situs.id needs `deploy_worker.py`, since `behavior.js` is bundled into the Worker. On a Worker without that endpoint the page falls back to the
+  dashboard's latest 30 stretches per PC and says so.
+
+## Remote control
+
+- **Close an app**: click it in *Open apps*. **Close** works like clicking ✕ (the app may ask to save); **Force close** ends every process of that app.
+- **Open an app**: *Open app* lists the PC's Start menu apps (sent every 10 minutes). Search and click.
+- **Media**: previous, play/pause, next.
+- **Activity**: the last 6 commands per PC with result, kept 24 hours with who sent them.
+
+Commands arrive with the PC's next sync, so they take up to about 10 seconds. Unanswered commands fail after 2 minutes
+(PC offline or logged out). Only these fixed actions exist; "open" accepts only an app id from that PC's own list, and the agent
+checks it again before launching.
+
+## Adding a PC
+
+1. On cc.situs.id click **Add device**. It shows a one-time command, e.g. `irm https://cc.situs.id/i/K7P2QXMA | iex` (always https: plain http is redirected and never carries the key).
+2. On the PC, open PowerShell as the user who uses it and type that command.
+
+The code works once and expires after 10 minutes, so it is short enough to type and the agent key is never shown. The installer puts the
+agent in `%LOCALAPPDATA%\cc-agent` (config readable only by that user), registers the scheduled task **CC Agent** (starts at logon, in the
+user's session, which is needed to see the focused window and media) and starts it. Running a new code on the same PC updates the agent and
+keeps its device id.
+
+The agent runs only while someone is logged in to Windows. After a restart the PC shows offline until you log in.
+In Task Manager it is a hidden `powershell.exe` (under a `conhost.exe`) whose command line contains `cc-agent.ps1`.
+
+## Agent self-update
+
+Every sync reply carries the newest agent version (read from `agents/cc-agent.ps1`). An agent running another version downloads the script
+from its own https server, checks that it parses and carries that version, keeps the old file as `cc-agent.ps1.bak`, and runs the new one as
+a child process. If the new agent dies within a minute the old file is put back and the bad version is written to `update-failed.txt` so it is
+not tried again. After that, **deploying the Worker updates every PC within a minute or two**, with no reinstall. Agents older than `win-2.3`
+do not have this and need one more install code. Each update leaves one extra idle `powershell.exe` until the next logon or restart.
+Self-update means whoever controls the Worker (your Cloudflare account and token) can run code on every PC, so protect them.
+
+## Security
+
+- Dashboard and its API: valid situs.id session cookie (HMAC-signed by auth.situs.id, checked with the same `SESSION_SECRET`) **and** an owner email.
+- Changes (command, rename, delete, install code) must also come from `https://cc.situs.id` with a JSON body, so another site cannot act in your name.
+- Agents authenticate with `AGENT_KEY` (Bearer header, compared in constant time). Install codes and failed agent keys are rate limited per IP.
+- Strict security headers (CSP, no framing, no caching). The page loads only Lucide (pinned version) from unpkg.
+- To rotate the agent key: delete `CC_AGENT_KEY` from `cc/.env`, deploy, then reinstall every PC with a new install code.
+
+## Files
+
+| Path | Role |
+|---|---|
+| `worker/cc.js` | The Worker: dashboard, API, agent sync, install codes. Routes are listed at the top. |
+| `worker/cc.jsonc` | Name, domain, D1 binding, owner emails, rate limit, files bundled as text modules. |
+| `web/` | Dashboard (`index.html`, `app.js`, `style.css`), bundled into the Worker. Refreshes every 5 seconds, not while the tab is hidden. |
+| `web/behavior.html`, `web/behavior.js` | The *Am I brain rot?* page (`/behavior`): classification rules, score and charts, all in the browser. Shares `style.css`. |
+| `agents/cc-agent.ps1` | The Windows agent (PowerShell 5.1). Syncs every 10 seconds. Log: `%LOCALAPPDATA%\cc-agent\agent.log`. |
+| `agents/wsl-status.sh` | Run inside WSL by the agent: services and sites. |
+| `db/schema.sql` | D1 tables: devices, history, media_history, roblox_history, roblox_games, activity, commands, install_codes. `db/d1.json` has the database id. |
+| `tools/setup_db.py` | Creates the D1 database "cc" and applies the schema (safe to rerun). |
+| `tools/dev_server.py` | Local dev of the dashboard on prod data: http://localhost/for-fun/cc/. |
+| `tools/deploy_worker.py` | Uploads the Worker, sets the secrets, attaches cc.situs.id, turns workers.dev off. `--dry-run` sends nothing. |
+
+Deploy (stdlib Python, no wrangler), from `for-fun/`:
+
+```bash
+python3 cc/tools/setup_db.py && python3 cc/tools/deploy_worker.py
+```
+
+It reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from `for-fun/.env`, `SITUS_SESSION_SECRET` from `auth/.env`, and makes
+`CC_AGENT_KEY` in `cc/.env` on the first run. No secret is printed. The `.htaccess` is for local dev only (see below).
+
+Free plan budget: each PC makes about 8,600 requests a day (one every 10 seconds) of the 100,000 a day Workers allow, so about 10 PCs fit
+with the dashboard open now and then.
+
+## Local dev (before prod)
+
+```bash
+python3 cc/tools/dev_server.py
+```
+
+Open http://localhost/for-fun/cc/ (or http://localhost:8788/ directly). Like `../ekg/.htaccess`, the `.htaccess` here proxies
+`/for-fun/cc/` to that server, for this Mac only (other devices on the network get 403), and never serves `.env`; while the
+server is not running the page answers 503. `web/` (the dashboard and `/behavior`) is served straight from disk (edit, reload), and `api/*` goes to
+https://cc.situs.id, so the devices are real and **commands really run on those PCs**. It signs you in to prod with a one-hour
+session it makes from `SITUS_SESSION_SECRET` (auth/.env) for the first `OWNER_EMAILS` address, and listens on 127.0.0.1 only.
+The dashboard uses relative paths (`app.js`, `style.css`, `api/`) so it works both at `/` on cc.situs.id and under `/for-fun/cc/`.
+`worker/cc.js` changes are not tried here; they take effect only after `deploy_worker.py`.
+
+## Uninstall the agent on a PC
+
+```powershell
+Unregister-ScheduledTask -TaskName 'CC Agent' -Confirm:$false; Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*cc-agent.ps1*' } | % { Stop-Process -Id $_.ProcessId -Force }; Remove-Item -Recurse "$env:LOCALAPPDATA\cc-agent"
+```
+
+Then remove the PC from the dashboard with the bin icon.

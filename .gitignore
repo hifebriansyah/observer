@@ -1,0 +1,7 @@
+# Secrets: CC_AGENT_KEY lives here (made by tools/deploy_worker.py). Never commit it.
+.env
+.env.*
+# OS and Python leftovers
+.DS_Store
+__pycache__/
+*.pyc
