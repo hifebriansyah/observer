@@ -85,7 +85,10 @@ What counts:
 - **Working**: work and study apps and sites (code editors, terminals, Office, Notion, Figma, Google Docs/Classroom, GitHub,
   Stack Overflow, ChatGPT/Claude, Ruangguru, Zenius, Quizizz, Wikipedia…), and pages whose title has study words.
 - **Learning video**: a video (YouTube etc.) whose title has study words (tutorial, lecture, math, python, belajar, soal,
-  pembahasan, materi, rumus, kelas 10, UTBK…) and no game words. Today the page puts these under work; they need their own group.
+  pembahasan, materi, rumus, kelas 10, UTBK…) or knowledge words for maker, tech and science videos (ESP32, Arduino, Raspberry Pi,
+  electronics, DIY, robot, 3D print, engineering, science, documentary, explained, how to, how it works, built/building, laptop, GPU,
+  device, gadget, technology, invention), and no game words (Roblox, Minecraft, Plane Crazy, Brookhaven, Rivals, Trailmakers…).
+  Knowledge words only count for videos: a web page with "DIY" in its title stays where it is.
 - **Chat (socialize)**: WhatsApp, Discord, Telegram, LINE, Messenger. More than 3 hours of chat a day is rated Good, not Great.
 
 Why: office workers report about 2h 50m of real work a day (VoucherCloud survey), so 2 hours is Good and 4 is Great.
@@ -94,7 +97,7 @@ Why: office workers report about 2h 50m of real work a day (VoucherCloud survey)
 
 | Criterion | Measured as | Great | Normal | Caution | Warning | Danger |
 |---|---|---|---|---|---|---|
-| Tab hopping (focus span) | median time on one thing before switching | ≥ 2m 30s | ≥ 45s | ≥ 25s | ≥ 15s | < 15s |
+| Tab hopping (focus span) | half the screen time is in stretches at least this long (time-weighted median) | ≥ 20m | ≥ 10m | ≥ 5m | ≥ 2m | < 2m |
 | After bedtime | screen time a day between 23:00 and 05:00 | ≤ 5m | ≤ 20m | ≤ 45m | ≤ 1h 30m | > 1h 30m |
 | Longest streak | longest run of entertainment in the period | ≤ 30m | ≤ 1h | ≤ 2h | ≤ 3h | > 3h |
 | **Total behavior** | average level of the three rows (Great 0 … Danger 4) | ≤ 0.5 | ≤ 1.5 | ≤ 2.5 | ≤ 3.5 | > 3.5 |
@@ -103,9 +106,12 @@ Why: office workers report about 2h 50m of real work a day (VoucherCloud survey)
 up; instead each row's level becomes a number (Great 0, Normal 1, Caution 2, Warning 3, Danger 4) and the average of the three is
 rated. Example: focus span Warning (3), after bedtime Great (0), longest streak Caution (2) average 1.67, so Total behavior is Caution.
 
-- **Focus span**: one stretch = one app, tab title or game in front without a change. People today average 47 seconds on one
-  screen before switching (Gloria Mark, 2016–2020; it was 2m 30s in 2004), so about 45s is Normal. A Short is watched for
-  about 14 seconds on average, so a span under 15s is Shorts pace. The agent reports every 10 seconds, so 10s is the shortest span it can see.
+- **Focus span**: one stretch = one app, tab title or game in front without a change. Sort the stretches by length and add up their
+  time from the shortest: the stretch where the sum passes half the screen time is the focus span. So one 2-hour video and three
+  10-second tab changes give 2 hours, not 10 seconds. A plain median by count was tried first and did not work: every tab title change
+  starts a stretch and the agent reports every 10 seconds, so about 45% of all stretches were exactly 10s and every PC was Danger.
+  The scale is a pick, not from a source: under 2 minutes is a feed of short clips, 20 minutes is a long video or a work session.
+  (Research measures the other way, by count: people average 47 seconds on one screen before switching, Gloria Mark, 2016–2020.)
 - **After bedtime**: bedtime is 23:00 (a constant; change it here and in the code together). Any category counts.
 - **Longest streak**: entertainment (short form, games, non-productive video, social scrolling) back to back; a gap of 5 minutes or
   more, or 5 minutes of anything else, ends the streak. This is the longest single streak in the period, not a daily average.
@@ -115,7 +121,7 @@ rated. Example: focus span Warning (3), after bedtime Great (0), longest streak 
 | Group | What counts |
 |---|---|
 | **Music** | music apps (Spotify, Apple Music, JOOX, Resso…), music sites (YouTube Music, SoundCloud, Deezer, Bandcamp…), and YouTube videos whose title says it is a song: "Official Music Video", "Official Audio", "Lyric Video", "Lyrics", "Visualizer", "(Audio)", "(MV)". |
-| **Everything else** | anything not in another group: File Explorer, settings, unlisted sites. |
+| **Everything else** | anything not in another group: File Explorer, settings, unlisted sites, and YouTube pages that never name the video: "YouTube on TV" (youtube.com/tv), the YouTube home page, history, playlists. The page cannot tell what was watched there, so it is not scored. |
 
 Neutral time is shown in the charts and on the scorecard but is in no total, so it neither adds nor takes off points.
 Music is mostly background, so it is not entertainment. Loose title words ("ft.", "cover", "remix", "mix") do not make a video

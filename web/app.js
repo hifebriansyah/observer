@@ -199,16 +199,25 @@ function card(d, now) {
       const up = String(s.status) === '200';
       return `<li class="li"><span class="v mono"><a href="http://${esc(s.url)}/" target="_blank" rel="noopener noreferrer">${esc(s.url)}</a>${s.commit ? `<span class="site-commit">${esc(s.commit)}</span>` : ''}</span><span class="dot ${up ? 'on' : ''}" role="img" aria-label="HTTP ${esc(s.status)}" title="HTTP ${esc(s.status)}"></span></li>`;
     }).join('')}</ul></div>` : '';
-  const server = svcs || sites ? `<section class="box">${svcs}${sites}</section>` : '';
+
+  // System: Windows series, edition, feature version, build and the agent version, from the report.
+  const osm = /^(.*?)\s*\(([\d.]+)\)\s*$/.exec(r.os || '') || [null, r.os || '', ''];
+  const sm = /^(Windows(?: Server)? \S+)\s*(.*)$/.exec(osm[1]) || [null, osm[1], ''];
+  const sysRows = [['Windows', sm[1]], ['Edition', sm[2]], ['Version', r.os_release], ['Build', r.os_build || osm[2]], ['Agent', r.agent]]
+    .filter(([, v]) => v);
+  const sys = sysRows.length ? `<div class="part"><h3>System</h3><ul class="list">${
+    sysRows.map(([k, v]) => `<li class="li"><span class="v muted">${k}</span><span class="r">${esc(v)}</span></li>`).join('')}</ul></div>` : '';
+  // System, services and sites share one box.
+  const system = sys || svcs || sites ? `<section class="box">${sys}${svcs}${sites}</section>` : '';
 
   const status = d.online ? 'online' : `offline · ${ago(d.last_seen, now)}`;
   return `<article class="card ${d.online ? '' : 'offline'}">
     <header class="card-head">
       <div class="row1"><span class="dot ${d.online ? 'on' : ''}" role="img" aria-label="${status}" title="${status}"></span><h2 title="${esc(d.name)}">${esc(d.name)}</h2>
-        ${window.CC_LOCAL ? `<button class="icon-btn" data-act="manage" data-id="${esc(d.id)}" aria-label="Device actions for ${esc(d.name)}" title="Rename or remove">${icon('ellipsis')}</button>` : ''}</div>
-      <div class="sub mono">${[r.ip, osName(r.os) || 'unknown OS'].filter(Boolean).map(esc).join(' · ')}</div>
+        ${window.CC_LOCAL ? `<button class="icon-btn" data-act="manage" data-id="${esc(d.id)}" aria-label="Device actions for ${esc(d.name)}" aria-haspopup="menu" title="Rename or remove">${icon('ellipsis')}</button>` : ''}</div>
+      ${r.ip ? `<div class="sub mono">${esc(r.ip)}</div>` : ''}
     </header>
-    <div class="card-body">${stats}${media}${focus}${commands}${server}</div>
+    <div class="card-body">${stats}${media}${focus}${commands}${system}</div>
     <footer class="card-foot mono"><span>up ${duration(r.uptime)}</span><span>${d.online ? `updated ${ago(d.last_seen, now)}` : `offline ${ago(d.last_seen, now)}`}</span></footer>
   </article>`;
 }
@@ -259,23 +268,36 @@ function openDialog(title, sub, body) {
 }
 dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 
-function manageDialog(dev) {
-  openDialog(`${icon('monitor')}${esc(dev.name)}`, esc(osName(dev.report?.os)), `<div class="dlg-actions">
-      <button class="btn ghost" data-cmd="rename">${icon('pencil')}Rename</button>
-      <button class="btn danger" data-cmd="delete">${icon('trash-2')}Remove</button></div>
-    <p class="muted small">Remove takes the card away; it comes back if the agent keeps reporting.</p>`);
-  dlg.onclick = (e) => {
-    const b = e.target.closest('[data-cmd]');
-    if (!b) return;
-    dlg.close();
-    if (b.dataset.cmd === 'rename') {
-      const name = prompt('New name for this device:', dev.name || '');
-      if (name) post('rename', { id: dev.id, name });
-    } else if (b.dataset.cmd === 'delete') {
-      if (confirm(`Remove ${dev.name}? It comes back if its agent keeps reporting.`)) post('delete', { id: dev.id });
-    }
-  };
+// The ⋯ button on a card opens a small drop-down menu under it (outside the grid, so the 5-second redraw leaves it open).
+const menu = document.getElementById('menu');
+let menuDev = null;
+function closeMenu() { menu.classList.add('hidden'); menuDev = null; }
+function openMenu(btn, dev) {
+  if (menuDev === dev.id) { closeMenu(); return; }
+  menuDev = dev.id;
+  menu.innerHTML = `<button type="button" role="menuitem" data-cmd="rename">${icon('pencil')}Rename</button>
+    <button type="button" role="menuitem" class="danger" data-cmd="delete">${icon('trash-2')}Remove</button>`;
+  lucide.createIcons();
+  menu.classList.remove('hidden');
+  const r = btn.getBoundingClientRect();
+  menu.style.top = `${r.bottom + 4}px`;
+  menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
+  menu.querySelector('button').focus();
 }
+menu.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cmd]');
+  const dev = devicesById[menuDev];
+  closeMenu();
+  if (!b || !dev) return;
+  if (b.dataset.cmd === 'rename') {
+    const name = prompt('New name for this device:', dev.name || '');
+    if (name) post('rename', { id: dev.id, name });
+  } else if (confirm(`Remove ${dev.name}? The card comes back if its agent keeps reporting.`)) post('delete', { id: dev.id });
+});
+document.addEventListener('click', (e) => { if (menuDev && !menu.contains(e.target) && !e.target.closest('[data-act="manage"]')) closeMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuDev) closeMenu(); });
+window.addEventListener('scroll', () => { if (menuDev) closeMenu(); }, { passive: true });
+window.addEventListener('resize', () => { if (menuDev) closeMenu(); });
 
 function appDialog(dev, proc, name) {
   openDialog(`${icon('app-window')}${esc(name)}`, `on ${esc(dev.name)}`, `<div class="dlg-actions">
@@ -323,7 +345,7 @@ grid.addEventListener('click', (e) => {
   const id = b.dataset.id;
   const dev = devicesById[id];
   switch (b.dataset.act) {
-    case 'manage': manageDialog(dev); break;
+    case 'manage': openMenu(b, dev); break;
     case 'app': appDialog(dev, b.dataset.proc, b.dataset.name); break;
     case 'launcher': launcherDialog(dev); break;
     case 'media': sendCommand(id, 'media', b.dataset.arg); break;

@@ -25,7 +25,7 @@ const SCALES = {
   learn: { down: [HR, 30 * M, 15 * M, 5 * M], bonus: true },
   chat: { down: [HR, 30 * M, 15 * M, 5 * M], bonus: true },
   prod: { down: [5 * HR, 3 * HR, 1.5 * HR, 30 * M], bonus: true },
-  focus: { down: [150, 45, 25, 15] },
+  focus: { down: [20 * M, 10 * M, 5 * M, 2 * M] },
   bedtime: { up: [5 * M, 20 * M, 45 * M, 1.5 * HR] },
   streak: { up: [30 * M, HR, 2 * HR, 3 * HR] },
   behavior: { up: [0.5, 1.5, 2.5, 3.5], plain: true },
@@ -83,7 +83,10 @@ const SLANG = /\b(skibidi|rizz|sigma|gyatt|fanum|mewing|mogg?(ing|ed)?|ohio|brai
 // Study words in a tab title (English and Indonesian) turn a video into a learning video and an unlisted page into working,
 // e.g. a math lecture on YouTube or a Google search for a formula. Not when the title is about a game.
 const STUDY = /\b(tutorial|tutorials|lecture|lesson|lessons|course|crash course|homework|exam|worksheet|revision|study|studying|learn|learning|math|maths|mathematics|physics|chemistry|biology|calculus|algebra|geometry|trigonometry|statistics|grammar|vocabulary|programming|coding|python|javascript|belajar|pelajaran|materi|soal|pembahasan|latihan|ujian|ulangan|tugas|kuliah|matematika|fisika|kimia|biologi|sejarah|geografi|ekonomi|akuntansi|bahasa inggris|bahasa indonesia|rumus|kelas \d{1,2}|utbk|snbt|tka)\b/i;
-const GAME_WORDS = /\b(roblox|robux|obby|minecraft|fortnite|free fire|mobile legends|mlbb|valorant|genshin|gta|brawl stars|clash|pubg)\b/i;
+// Knowledge words: maker, tech and science videos that have no school word, e.g. "Building a Tiny OLED Keychain | ESP32 project".
+// Videos only (a page title with "DIY" is not work). Not when the title is about a game ("Mech Build in Trailmakers").
+const KNOWLEDGE = /\b(esp|esp32|esp8266|arduino|raspberry pi|microcontrollers?|electronics?|pcb|solder(ing)?|3d print(ing|ed|er)?|diy|robots?|robotics|engineering|engineer|science|scientists?|documentary|explained|how to|how (it|they|this|that) works?|built|building|laptop|gpu|cpu|devices?|gadgets?|technology|inventions?|inventors?)\b/i;
+const GAME_WORDS = /\b(roblox|robux|obby|minecraft|fortnite|free fire|mobile legends|mlbb|valorant|genshin|gta|brawl stars|clash|pubg|plane crazy|brookhaven|rivals|trailmakers|terraria|gorilla tag|mm2|fnf)\b/i;
 const SHORT_HOSTS = /(^|\.)(tiktok\.com|likee\.video|kwai\.com)$/;
 const SOCIAL_HOSTS = /(^|\.)(instagram\.com|facebook\.com|fb\.com|x\.com|twitter\.com|threads\.(net|com)|reddit\.com|9gag\.com|snapchat\.com|pinterest\.[a-z.]+|tumblr\.com|linkedin\.com)$/;
 const VIDEO_HOSTS = /(^|\.)(youtube\.com|youtu\.be|netflix\.com|twitch\.tv|kick\.com|disneyplus\.com|hotstar\.com|primevideo\.com|vidio\.com|viu\.com|iq\.com|bilibili\.(com|tv)|crunchyroll\.com|wetv\.vip|dailymotion\.com|vimeo\.com)$/;
@@ -125,7 +128,9 @@ function classify(app, detail, url, game) {
   // Slang in a video title is short-form rot in long-form clothing.
   if (slang && (cat === 'video' || cat === 'other' || cat === 'social')) cat = 'rot';
   else if (cat === 'video' && MUSIC_TITLE.test(detail)) cat = 'music';
+  else if (cat === 'video' && host.endsWith('youtube.com') && (/^\/tv$|^\/feed\/|^\/playlist$/.test(path) || /^youtube( on tv)?$/i.test(detail))) cat = 'other'; // no video title: cannot judge
   else if ((cat === 'video' || cat === 'other') && STUDY.test(detail) && !GAME_WORDS.test(detail)) cat = cat === 'video' ? 'learn' : 'work';
+  else if (cat === 'video' && KNOWLEDGE.test(detail) && !GAME_WORDS.test(detail)) cat = 'learn';
   return { cat, label, host, slang };
 }
 
@@ -167,8 +172,11 @@ function analyze(data) {
       t0 = t1;
     }
   }
+  // Focus span, time-weighted: half the screen time was spent in stretches at least this long. (A plain median by count
+  // was mostly the agent's 10-second minimum, since every tab title change starts a new stretch.)
   const lens = stretches.map((x) => x.secs).sort((a, b) => a - b);
-  const median = lens.length ? lens[Math.floor(lens.length / 2)] : 0;
+  let median = 0;
+  for (let i = 0, acc = 0; i < lens.length; i++) { acc += lens[i]; if (acc >= total / 2) { median = lens[i]; break; } }
   const longest = stretches.reduce((a, x) => (!a || x.secs > a.secs ? x : a), null);
   const longestRot = stretches.filter((x) => x.cat === 'rot' || x.cat === 'games').reduce((a, x) => (!a || x.secs > a.secs ? x : a), null);
   const switchesPerHour = total > 600 ? stretches.length / (total / 3600) : 0;
@@ -196,7 +204,7 @@ function analyze(data) {
   const entDay = daily(ENT.reduce((t, k) => t + byCat[k], 0));
   const prodDay = daily(byCat.work + byCat.learn) + Math.min(CHAT_CAP, chatDay);
   const behaviorRows = [
-    row('focus', 'Tab hopping (focus span)', median, `${short(median)} on one thing`),
+    row('focus', 'Tab hopping (focus span)', median, `${short(median)} stretches`),
     row('bedtime', 'After bedtime (23:00–05:00)', daily(night), `${short(daily(night))} a day`),
     row('streak', 'Longest streak', streakSecs, short(streakSecs)),
   ];
@@ -219,8 +227,8 @@ function analyze(data) {
     total, byCat, hours, dayKeys, days, night, perDay, median, longest, longestRot, switchesPerHour, count: stretches.length,
     groups, streak, streakSecs, entDay, stretches,
     things: Object.values(things).sort((a, b) => b.secs - a.secs),
-    rotTitles: topBy(stretches.filter((x) => (x.cat === 'rot' || x.slang) && x.detail), (x) => x.detail),
-    games: topBy(stretches.filter((x) => x.app === 'Roblox' && x.game), (x) => x.game),
+    rotTitles: topBy(stretches.filter((x) => (x.cat === 'rot' || x.slang) && x.detail), (x) => x.detail, 8),
+    games: topBy(stretches.filter((x) => x.app === 'Roblox' && x.game), (x) => x.game, 8),
     tracks, score,
   };
 }
@@ -248,15 +256,17 @@ const TIPS = {
 };
 
 // ---- rendering
+const MAX_ITEMS = 8; // longest list in a card; the window scrolls, never a box
+
 function stackedBar(byCat, total) {
   if (!total) return '';
   return `<div class="br-stack" role="img" aria-label="Time by category">${CATS.filter((c) => byCat[c.key] > 0).map((c) =>
     `<span style="flex:${byCat[c.key]};background:${c.color}" data-tip="${esc(`${c.label}: ${duration(byCat[c.key])} (${pct(byCat[c.key] / total)})`)}"></span>`).join('')}</div>
-    <div class="br-legend">${CATS.map((c) => `<div class="br-leg"><span class="sw" style="background:${c.color}"></span>${icon(c.icon)}<span class="v">${esc(c.label)}</span>
-      <b>${duration(byCat[c.key])}</b><span class="muted">${pct(byCat[c.key] / total)}</span></div>`).join('')}</div>`;
+    <div class="br-legend">${CATS.map((c) => `<div class="br-leg"><span class="v"><span class="sw" style="background:${c.color}"></span>${esc(c.label)}</span>
+      <span class="mono muted">${duration(byCat[c.key])} · ${pct(byCat[c.key] / total)}</span></div>`).join('')}</div>`;
 }
 
-/** Columns of stacked categories: one per hour of the day or per day. */
+/** Columns of stacked categories: one per hour of the day or per day, with a table behind a "Table" button. */
 function columns(rows, labels, tipLabel, labelEvery = 1) {
   const max = Math.max(1, ...rows.map((r) => CATS.reduce((s, c) => s + r[c.key], 0)));
   const H = 140;
@@ -266,8 +276,12 @@ function columns(rows, labels, tipLabel, labelEvery = 1) {
     const tip = `${tipLabel(i)}: ${sum ? duration(sum) : 'nothing'}${sum ? '\n' + CATS.filter((c) => r[c.key] > 0).map((c) => `${c.label} ${duration(r[c.key])}`).join('\n') : ''}`;
     return `<div class="br-col" data-tip="${esc(tip)}"><div class="br-bars" style="height:${H}px">${segs}</div><div class="br-x">${i % labelEvery === 0 ? esc(labels[i]) : ''}</div></div>`;
   }).join('');
-  const table = `<details class="br-table"><summary>${icon('table')}Table</summary><table><thead><tr><th></th>${CATS.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${
-    rows.map((r, i) => `<tr><th>${esc(tipLabel(i))}</th>${CATS.map((c) => `<td>${r[c.key] ? duration(r[c.key]) : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></details>`;
+  const used = CATS.filter((c) => rows.some((r) => r[c.key] > 0));
+  const table = `<div class="br-table hidden"><table><thead><tr><th></th><th>Total</th>${used.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${
+    rows.map((r, i) => {
+      const sum = CATS.reduce((s, c) => s + r[c.key], 0);
+      return `<tr><th>${esc(tipLabel(i))}</th><td>${sum ? duration(sum) : ''}</td>${used.map((c) => `<td>${r[c.key] ? duration(r[c.key]) : ''}</td>`).join('')}</tr>`;
+    }).join('')}</tbody></table></div>`;
   return `<div class="br-cols" style="--n:${rows.length}">${cols}</div>${table}`;
 }
 
@@ -276,16 +290,35 @@ function list(items, empty, catOf) {
   const max = items[0].secs || 1;
   return `<div class="br-list">${items.map((x) => {
     const c = CAT[catOf ? catOf(x) : 'other'];
-    return `<div class="br-item"><span class="v" title="${esc(x.label)}">${esc(x.label)}</span><span class="muted">${duration(x.secs)}</span>
+    return `<div class="br-item"><span class="v" title="${esc(x.label)}">${esc(x.label)}</span><span class="mono muted">${duration(x.secs)}</span>
       <div class="br-meter"><span style="width:${(x.secs / max * 100).toFixed(1)}%;background:${c.color}"></span></div></div>`;
   }).join('')}</div>`;
 }
 
+/** Name and time per line, no bar. */
+function plainList(items, empty, right) {
+  if (!items.length) return `<p class="muted small">${esc(empty)}</p>`;
+  return `<ul class="br-plain">${items.map((x) => `<li><span class="v" title="${esc(x.label)}">${esc(x.label)}</span><span class="mono muted">${right(x)}</span></li>`).join('')}</ul>`;
+}
+
 const chip = (level, bonus) => `<span class="lvl lvl-${bonus ? 'b' : ''}${level}">${(bonus ? BONUS_LEVELS : LEVELS)[level]}</span>`;
 
-function stat(ic, label, value, sub) {
-  return `<div class="br-stat">${icon(ic)}<div><div class="muted small">${esc(label)}</div><div class="br-big">${esc(value)}</div>${sub ? `<div class="muted small br-sub" title="${esc(sub)}">${esc(sub)}</div>` : ''}</div></div>`;
+function stat(label, value, sub, level) {
+  return `<article class="br-stat"><div class="br-stat-top"><span class="muted">${esc(label)}</span>${level == null ? '' : chip(level)}</div>
+    <div><div class="br-big">${esc(value)}</div>${sub ? `<div class="muted small br-sub" title="${esc(sub)}">${esc(sub)}</div>` : ''}</div></article>`;
 }
+
+/** Donut gauge: the arc is the score out of 100. */
+function gauge(score) {
+  const C = 2 * Math.PI * 50;
+  return `<div class="br-gauge"><svg viewBox="0 0 120 120" role="img" aria-label="Rot score ${score} out of 100">
+    <circle cx="60" cy="60" r="50" class="br-gauge-track"></circle>
+    ${score > 0 ? `<circle cx="60" cy="60" r="50" class="br-gauge-arc" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - score / 100)).toFixed(2)}"></circle>` : ''}</svg>
+    <div class="br-gauge-in"><div class="br-score">${score}</div><div class="mono muted">/ 100</div></div></div>`;
+}
+
+const cardHead = (title, right) => `<div class="br-cardhead"><h2>${esc(title)}</h2>${right || ''}</div>`;
+const tableBtn = `<button class="br-tbtn" type="button" aria-expanded="false">${icon('table')}Table</button>`;
 
 function render(data, r, limited) {
   const out = document.getElementById('out');
@@ -295,7 +328,8 @@ function render(data, r, limited) {
     lucide.createIcons();
     return;
   }
-  const v = VERDICTS.find((x) => r.score <= x.max);
+  const vi = VERDICTS.findIndex((x) => r.score <= x.max);
+  const v = VERDICTS[vi];
   const lv = Object.fromEntries(r.groups.flatMap((g) => [...g.rows, g.total]).map((x) => [x.key, x.level]));
   const tips = [];
   for (const [key, tip] of [['rot', TIPS.rot], ['games', TIPS.games], ['video', TIPS.video], ['social', TIPS.social], ['bedtime', TIPS.night], ['focus', TIPS.hop], ['streak', TIPS.streak]]) {
@@ -307,76 +341,82 @@ function render(data, r, limited) {
   const hourLabel = (h) => `${String(h).padStart(2, '0')}:00`;
   const dayLabel = (i) => new Date(r.dayKeys[i] * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
   const shortDay = (i) => new Date(r.dayKeys[i] * 1000).toLocaleDateString([], data.days > 7 ? { day: 'numeric' } : { weekday: 'short' });
+  const range = (i) => `${i ? VERDICTS[i - 1].max + 1 : 0}–${VERDICTS[i].max}`;
+  const mostly = CATS.filter((c) => !NEUTRAL.includes(c.key) && r.byCat[c.key] > 0).sort((a, b) => r.byCat[b.key] - r.byCat[a.key]).slice(0, 2).map((c) => c.label.toLowerCase());
+  const byDay = r.dayKeys.length > 1;
+  const pts = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
 
   out.innerHTML = `
   <section class="panel br-hero">
-    <div class="br-gauge" style="--p:${r.score}">
-      <div class="br-gauge-in"><div class="br-score">${r.score}</div><div class="muted small">/ 100 rot</div></div>
+    <div class="br-hero-top">
+      ${gauge(r.score)}
+      <div class="br-verdict">
+        <div class="br-vline"><span class="br-vpill">${icon(v.icon)}${esc(v.title)}</span>
+          <span class="muted small">${VERDICTS.map((x, i) => (i === vi ? `<b>${esc(x.title)} (${range(i)})</b>` : esc(x.title))).join(' · ')}</span></div>
+        <h2>${esc(v.line)}</h2>
+        <p><b>${duration(r.total / r.perDay)} a day</b> in front of the screen${mostly.length ? `, mostly ${esc(mostly.join(' and '))}` : ''}.</p>
+        <p class="muted small">${esc(dev?.name || 'This PC')}, ${esc(period)}: ${duration(r.total)} over ${r.perDay < 1.05 ? '1 day' : `${r.perDay.toFixed(1)} days`}, ${r.count} stretches.${limited ? ' Only the latest stretches (see the note above).' : ''}</p>
+      </div>
     </div>
-    <div class="br-verdict">
-      <h2>${icon(v.icon)}${esc(v.title)}</h2>
-      <p>${esc(v.line)}</p>
-      <p class="muted small">${esc(dev?.name || 'This PC')}, ${esc(period)}: ${duration(r.total)} in front of the screen (${duration(r.total / r.perDay)} a day over ${r.perDay < 1.05 ? '1 day' : `${r.perDay.toFixed(1)} days`}), ${r.count} stretches.${limited ? ' Only the latest stretches (see the note above).' : ''}</p>
-      <ul class="br-tips">${tips.slice(0, 3).map((t) => `<li>${icon('lightbulb')}${esc(t)}</li>`).join('')}</ul>
-    </div>
+    <ul class="br-tips">${tips.slice(0, 3).map((t) => `<li>${icon('lightbulb')}<span>${esc(t)}</span></li>`).join('')}</ul>
   </section>
 
   <div class="br-stats">
-    ${stat('hourglass', 'Focus span', short(r.median), `median time on one thing · ${LEVELS[lv.focus]}`)}
-    ${stat('gamepad-2', 'Entertainment a day', short(r.entDay), `short form, games, video, feeds · ${LEVELS[lv.ent]}`)}
-    ${stat('moon', 'After bedtime', `${short(r.night / r.perDay)} a day`, `23:00 to 05:00 · ${LEVELS[lv.bedtime]}`)}
-    ${stat('trophy', 'Longest streak', r.streakSecs ? short(r.streakSecs) : '–', r.streak ? `${new Date(r.streak.start * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })} · ${LEVELS[lv.streak]}` : 'no entertainment')}
+    ${stat('Focus span', short(r.median), 'half the time in stretches this long or longer', lv.focus)}
+    ${stat('Entertainment a day', short(r.entDay), 'short form, games, video, feeds', lv.ent)}
+    ${stat('After bedtime', `${short(r.night / r.perDay)} a day`, '23:00 to 05:00', lv.bedtime)}
+    ${stat('Longest streak', r.streakSecs ? short(r.streakSecs) : '–', r.streak ? `without a real break, from ${new Date(r.streak.start * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : 'no entertainment', lv.streak)}
   </div>
 
   <section class="panel">
-    <h2>${icon('chart-pie')}Where the time went</h2>
+    ${cardHead('Where the time went', `<span class="mono muted">Total: ${duration(r.total)}</span>`)}
     ${stackedBar(r.byCat, r.total)}
   </section>
 
-  <section class="panel">
-    <h2>${icon('clock')}By hour of the day</h2>
-    <p class="muted small">All ${esc(period)} added up, local time. Hover a column for the details.</p>
-    ${columns(r.hours, r.hours.map((_, h) => String(h)), hourLabel, 3)}
-  </section>
-
-  ${r.dayKeys.length > 1 ? `<section class="panel">
-    <h2>${icon('calendar-days')}By day</h2>
-    ${columns(r.dayKeys.map((k) => r.days[k]), r.dayKeys.map((_, i) => shortDay(i)), dayLabel, data.days > 7 ? 3 : 1)}
-  </section>` : ''}
-
-  <section class="panel">
-    <h2>${icon('calculator')}How the score adds up</h2>
-    <p class="muted small">Every row gets a level; only the three totals give points. Rot score = entertainment + behavior + productivity, kept between 0 and 100.</p>
-    ${r.groups.map((g) => `<div class="br-group">
-      <h3>${icon(g.icon)}${esc(g.title)} <span class="muted">· ${esc(g.note)}</span></h3>
-      ${[...g.rows, g.total].map((x) => `<div class="br-row${x === g.total ? ' total' : ''}"${x.key === 'behavior' ? '' : ` data-key="${x.key}" role="button" tabindex="0" aria-expanded="false"`}>
-        <span class="v">${esc(x.label)}${x.key === 'behavior' ? '' : icon('chevron-down')}</span><b>${esc(x.shown)}</b>${chip(x.level, x.bonus)}
-        <span class="muted small br-scale" title="${x.bonus ? 'Great · Good · Fair · Low; below the last is Idle' : 'Great · Normal · Caution · Warning; past the last is Danger'}">${esc(x.scale)}</span>
-        <b class="pts">${x === g.total ? (x.pts > 0 ? '+' : x.pts < 0 ? '−' : '') + Math.abs(x.pts) : ''}</b></div>`).join('')}
-    </div>`).join('')}
-    <div class="br-group">
-      <h3>${icon('circle-dashed')}Not scored <span class="muted">· shown for the full picture</span></h3>
-      ${NEUTRAL.map((k) => `<div class="br-row" data-key="${k}" role="button" tabindex="0" aria-expanded="false"><span class="v">${esc(CAT[k].label)}${icon('chevron-down')}</span><b>${short(r.byCat[k] / r.perDay)} a day</b><span></span><span class="muted small br-scale">${k === 'music' ? 'music apps, YouTube Music, music videos' : 'File Explorer, settings, unlisted sites…'}</span><b class="pts"></b></div>`).join('')}
-    </div>
-    <div class="br-row total grand"><span class="v">Rot score</span><b></b><span></span><span class="muted small br-scale">${r.groups.map((g) => `${esc(g.title.toLowerCase())} ${g.total.pts < 0 ? '−' : '+'}${Math.abs(g.total.pts)}`).join(' ')}</span><b class="pts">${r.score}</b></div>
-  </section>
-
-  <div class="br-two">
-    <section class="panel"><h2>${icon('list-ordered')}Top things</h2>${list(r.things.slice(0, 10), 'Nothing yet.', (x) => x.cat)}</section>
-    <section class="panel"><h2>${icon('triangle-alert')}Exhibit A: the rot</h2>${list(r.rotTitles, 'No short-form or skibidi-grade titles found. Suspicious, but congratulations.', () => 'rot')}</section>
-    ${r.games.length ? `<section class="panel"><h2>${icon('gamepad-2')}Roblox games</h2>${list(r.games, '', () => 'games')}</section>` : ''}
-    ${r.tracks.length ? `<section class="panel"><h2>${icon('music')}Soundtrack</h2>${tracksBlock(r.tracks)}</section>` : ''}
+  <div class="br-pair${byDay ? '' : ' one'}">
+    <section class="panel">
+      ${cardHead('By hour of the day', tableBtn)}
+      ${columns(r.hours, r.hours.map((_, h) => hourLabel(h)), hourLabel, 6)}
+    </section>
+    ${byDay ? `<section class="panel">
+      ${cardHead('By day', tableBtn)}
+      ${columns(r.dayKeys.map((k) => r.days[k]), r.dayKeys.map((_, i) => shortDay(i)), dayLabel, data.days > 7 ? 5 : 1)}
+    </section>` : ''}
   </div>
 
-  <p class="muted small br-foot">${icon('info')}For fun, not a diagnosis. It sees only what was in front on this PC while someone was logged in: browser tabs by title and address, Roblox by game, other apps by name. A video left playing while you made dinner still counts.</p>`;
+  <section class="panel br-card">
+    <div class="br-cardhead pad">${`<h2>How the score adds up</h2>`}<span class="mono muted">Rot score ${r.score}</span></div>
+    <p class="muted small pad">Click a row to see what is behind it. Every row gets a level; only the three totals give points.</p>
+    <div class="br-row br-th"><span>Criterion</span><span>Value</span><span>Level</span><span class="br-scale">Scale</span><span class="pts">Points</span></div>
+    ${r.groups.map((g) => `<div class="br-glabel">${esc(g.title)} <span>· ${esc(g.note)}</span></div>
+      ${[...g.rows, g.total].map((x) => `<div class="br-row${x === g.total ? ' total' : ''}"${x.key === 'behavior' ? '' : ` data-key="${x.key}" role="button" tabindex="0" aria-expanded="false"`}>
+        <span class="v">${esc(x.label)}${x.key === 'behavior' ? '' : icon('chevron-down')}</span><span class="mono">${esc(x.shown)}</span>${chip(x.level, x.bonus)}
+        <span class="mono muted br-scale" title="${x.bonus ? 'Great · Good · Fair · Low; below the last is Idle' : 'Great · Normal · Caution · Warning; past the last is Danger'}">${esc(x.scale)}</span>
+        <span class="mono pts">${x === g.total ? pts(x.pts) : ''}</span></div>`).join('')}`).join('')}
+    <div class="br-glabel">Not scored <span>· shown for the full picture</span></div>
+    ${NEUTRAL.map((k) => `<div class="br-row" data-key="${k}" role="button" tabindex="0" aria-expanded="false"><span class="v">${esc(CAT[k].label)}${icon('chevron-down')}</span><span class="mono">${short(r.byCat[k] / r.perDay)} a day</span><span></span><span class="muted small br-scale">${k === 'music' ? 'music apps, YouTube Music, music videos' : 'File Explorer, settings, unlisted sites…'}</span><span class="pts"></span></div>`).join('')}
+    <div class="br-row grand"><span class="v">Rot score</span><span></span><span></span><span class="mono muted br-scale">${r.groups.map((g) => `${esc(g.title.toLowerCase())} ${pts(g.total.pts)}`).join(' · ')}</span><span class="pts">${r.score}</span></div>
+  </section>
+
+  <div class="br-four">
+    <section class="panel"><h3>Top things</h3>${list(r.things.slice(0, MAX_ITEMS), 'Nothing yet.', (x) => x.cat)}</section>
+    <section class="panel"><h3>Exhibit A: the rot</h3>${r.rotTitles.length
+      ? `<ul class="br-quotes">${r.rotTitles.slice(0, MAX_ITEMS).map((x) => `<li title="${esc(x.label)}"><span class="v">“${esc(x.label)}”</span><span class="mono muted">${short(x.secs)}</span></li>`).join('')}</ul>`
+      : '<p class="muted small">No short-form or skibidi-grade titles found. Suspicious, but congratulations.</p>'}</section>
+    <section class="panel"><h3>Roblox games</h3>${plainList(r.games.slice(0, MAX_ITEMS), 'No Roblox in this period.', (x) => duration(x.secs))}</section>
+    <section class="panel"><h3>Soundtrack</h3>${tracksBlock(r.tracks)}</section>
+  </div>
+
+  <p class="muted small br-foot">For fun, not a diagnosis. It sees only what was in front on this PC while someone was logged in: browser tabs by title and address, Roblox by game, other apps by name. A video left playing while you made dinner still counts.</p>`;
   lucide.createIcons();
 }
 
 function tracksBlock(tracks) {
-  const artists = topBy(tracks.map((t) => ({ ...t, secs: 1 })), (t) => t.artist || t.app || 'Unknown', 5);
+  if (!tracks.length) return '<p class="muted small">No music played in this period.</p>';
+  const artists = topBy(tracks.map((t) => ({ ...t, secs: 1 })), (t) => t.artist || t.app || 'Unknown', MAX_ITEMS);
   const rot = tracks.filter((t) => t.slang);
-  return `<p class="small">${tracks.length} track${tracks.length === 1 ? '' : 's'} played${rot.length ? `, <b>${rot.length}</b> of them phonk or brain rot` : ''}.</p>
-    <div class="br-list">${artists.map((a) => `<div class="br-item"><span class="v">${esc(a.label)}</span><span class="muted">${a.n}×</span></div>`).join('')}</div>`;
+  return `<p class="muted small">${tracks.length} track${tracks.length === 1 ? '' : 's'} played${rot.length ? `, <b>${rot.length}</b> of them phonk or brain rot` : ''}.</p>
+    ${plainList(artists, '', (a) => `${a.n} play${a.n === 1 ? '' : 's'}`)}`;
 }
 
 // ---- tooltip (one for every chart; text only)
@@ -479,12 +519,12 @@ function drill(key, r) {
     <div class="br-meter"><span style="width:${(secs / dayMax * 100).toFixed(1)}%;background:${color}"></span></div><span>${extra ?? short(secs)}</span></div>`).join('');
   let left;
   if (key === 'focus') {
-    // How the stretches spread over the focus span scale: explains the median.
-    const edges = [[0, 15, 'Under 15s', 4], [15, 25, '15–25s', 3], [25, 45, '25–45s', 2], [45, 150, '45s–2m 30s', 1], [150, Infinity, '2m 30s and more', 0]];
-    const counts = edges.map(([a, b]) => list.filter((x) => x.secs >= a && x.secs < b).length);
-    const cmax = Math.max(1, ...counts);
-    left = `<div><h4>Stretches by length</h4>${edges.map(([, , label, lvl], i) => `<div class="br-dbar"><span class="muted">${label}</span>
-      <div class="br-meter"><span style="width:${(counts[i] / cmax * 100).toFixed(1)}%" class="lvl-fill-${lvl}"></span></div><span>${counts[i]}</span></div>`).join('')}</div>`;
+    // Screen time by stretch length, on the focus span scale: explains the time-weighted span.
+    const edges = [[0, 2 * M, 'Under 2m', 4], [2 * M, 5 * M, '2–5m', 3], [5 * M, 10 * M, '5–10m', 2], [10 * M, 20 * M, '10–20m', 1], [20 * M, Infinity, '20m and more', 0]];
+    const times = edges.map(([a, b]) => list.filter((x) => x.secs >= a && x.secs < b).reduce((t, x) => t + x.secs, 0));
+    const tmax = Math.max(1, ...times);
+    left = `<div><h4>Time in stretches of each length</h4>${edges.map(([, , label, lvl], i) => `<div class="br-dbar"><span class="muted">${label}</span>
+      <div class="br-meter"><span style="width:${(times[i] / tmax * 100).toFixed(1)}%" class="lvl-fill-${lvl}"></span></div><span>${short(times[i])}</span></div>`).join('')}</div>`;
   } else {
     left = `<div><h4>Per day</h4>${bars(r.dayKeys.map((k) => [new Date(k * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }), perDay[k]]))}</div>`;
   }
@@ -532,6 +572,12 @@ const outEl = document.getElementById('out');
 outEl.addEventListener('click', (e) => {
   const more = e.target.closest('.br-more');
   if (more) { showMore(more); return; }
+  const tb = e.target.closest('.br-tbtn');
+  if (tb) {
+    const t = tb.closest('.panel').querySelector('.br-table');
+    tb.setAttribute('aria-expanded', String(t.classList.toggle('hidden') === false));
+    return;
+  }
   const row = e.target.closest('.br-row[data-key]');
   if (row && current) toggleDrill(row);
 });

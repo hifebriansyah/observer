@@ -14,7 +14,10 @@ Warm light theme (cream cards, Crimson Pro headings, Commissioner text, Spline S
 rail on the left, the same on every page (Devices, Am I brain rot?, add device, who is signed in, sign out; a top bar with the same
 buttons on narrow screens; `web/shell.js` draws it, and Add on another page opens the dashboard with the add panel open), Lucide icons.
 Each PC is one card with boxed sections: **Computer stats** and **Last hour**, **Media** and **Recent media**, **Focus**, **Open apps**,
-**Recent apps**, **Recent browser tabs** and **Recent Roblox games**, **Commands**, **Services** and **Sites**. The **⋯** button on a card renames or removes it.
+**Recent apps**, **Recent browser tabs** and **Recent Roblox games**, **Commands**, and one box with **System**, **Services** and **Sites**.
+The card header shows only the status dot, the name and the IP (lined up under the name); System lists the Windows series
+(Windows 10/11), edition, feature version (e.g. 24H2, from agent `win-2.8`), build (with the update number from `win-2.8`) and
+the agent version. The **⋯** button on a card opens a small drop-down menu: Rename or Remove.
 Each list on a card shows at most 8 items (open apps, recent media, recent apps, Roblox games, commands, services, sites), with no
 scrolling inside. Open apps lists the app in front first (marked "in front"), then the rest with an ✕ to close one, and "and N more" past 8. Nothing on the site scrolls inside a box: the window scrolls, with a thin cream-and-tan scrollbar. The **Open app** window lists
 the first 8 matches, and typing narrows them. An offline card has a dashed border and gray meters. Meters turn amber at 75% and red at 90%.
@@ -48,7 +51,9 @@ how rotted one PC's screen time is, from the same *Recent apps* stretches and *R
   working (work and study apps and sites), learning video, chat. Neutral, shown but never scored: music (Spotify, YouTube Music,
   SoundCloud…, and YouTube music videos by title) and everything else. The rules are lists of sites and app names at
   the top of `web/behavior.js`; a title with brain rot words (skibidi, rizz, tung tung sahur…) counts as short form, and a video
-  whose title has study words (tutorial, math, belajar, soal, rumus, UTBK…) and no game words is a learning video.
+  whose title has study words (tutorial, math, belajar, soal, rumus, UTBK…) or maker/tech/science words (ESP32, Arduino, DIY, robot,
+  science, how to, built…) and no game words is a learning video. YouTube pages that never name the video (YouTube on TV, the home page,
+  history, playlists) go to everything else, not scored.
 - The scoring follows `CLAUDE.md`: every criterion is rated Great, Normal, Caution, Warning or Danger on its own scale, from time
   **a day** (the period's total divided by the days the data covers, at least 1), never from shares of screen time. Only three totals
   give points: total entertainment (0 / +20 / +40 / +60 / +80), total productivity (rated Great, Good, Fair, Low or Idle, since it is a bonus: −20 / −10 / −5 / 0 / 0) and total behavior, the
@@ -57,9 +62,14 @@ how rotted one PC's screen time is, from the same *Recent apps* stretches and *R
   *How the score adds up* shows every row with its value, level and scale. Click a row (or press Enter on it) to open its history
   underneath: time per day, the top items, and every stretch newest first (20 at a time, "Show more" adds 20, up to the latest 150; the page scrolls, not a box) with its time, length and a link to the
   page. Totals open all of their group, *After bedtime* the stretches that started 23:00–05:00, *Longest streak* the streak itself,
-  and *Tab hopping* shows how many stretches fall in each part of the focus span scale.
-- Also shown: focus span, entertainment a day, time after bedtime, the longest streak, time by group, by hour of the day and by day
-  (hover for details, *Table* for the numbers), the top things, the rot titles, Roblox games and the soundtrack.
+  and *Tab hopping* shows how much time falls in stretches of each length. Focus span is time-weighted: half the screen time was in
+  stretches at least this long (a count median was mostly the agent's 10-second minimum).
+- Layout, top to bottom: the PC and period picker; a hero card with the score in a donut gauge, the verdict (with the five verdict
+  bands, the current one in bold), its one-liner, the time a day and the two biggest scored groups, and up to three tips; four stat
+  cards (focus span, entertainment a day, after bedtime, longest streak) each with its level; *Where the time went* (one stacked bar
+  and a legend with time and share); *By hour of the day* and *By day* side by side on wide screens (hover for details, *Table*
+  for the numbers); the scorecard as a table; then four cards: Top things, Exhibit A (the rot titles), Roblox games and the
+  soundtrack (plays per artist), 8 items each.
 - Hours and days are in the browser's local time. It sees only what was in front while someone was logged in, so a video left playing counts.
 - The Worker only hands out the rows (`GET /api/behavior?device=&days=`, at most 30 days and 50,000 stretches); the sorting and scoring
   happen in the browser. A rule change shows locally on reload; cc.situs.id needs `deploy_worker.py`, since `behavior.js` is bundled into the Worker. On a Worker without that endpoint the page falls back to the

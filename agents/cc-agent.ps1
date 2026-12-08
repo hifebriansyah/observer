@@ -4,7 +4,7 @@
 # runs them and sends the results back at once.
 # WSL services and /var/www sites are added only if WSL is installed.
 $ErrorActionPreference = 'Continue'
-$AgentVersion = 'win-2.7'
+$AgentVersion = 'win-2.8'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Cfg = Get-Content (Join-Path $Dir 'config.json') -Raw | ConvertFrom-Json
@@ -255,6 +255,13 @@ function Get-Health {
   $ip = Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' -and $_.InterfaceAlias -notmatch 'WARP|vEthernet' } |
         Select-Object -First 1
   if ($ip) { $h.ip = $ip.IPv4Address.IPAddress | Select-Object -First 1 }
+  # Feature version (22H2, 24H2…) and the full build with its update revision, for the System box on the dashboard.
+  $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+  if ($cv) {
+    $rel = if ($cv.DisplayVersion) { "$($cv.DisplayVersion)" } elseif ($cv.ReleaseId) { "$($cv.ReleaseId)" } else { '' }
+    if ($rel) { $h.os_release = $rel }
+    if ($null -ne $cv.UBR) { $h.os_build = "$($os.Version).$($cv.UBR)" }
+  }
   return $h
 }
 
