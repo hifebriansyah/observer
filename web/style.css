@@ -155,14 +155,21 @@ a.btn { text-decoration: none; }
 .br-table th, .br-table td { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: right; white-space: nowrap; }
 .br-table th:first-child { text-align: left; }
 .br-tip { position: fixed; z-index: 10; pointer-events: none; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 12px; white-space: pre-line; max-width: 280px; box-shadow: 0 4px 16px rgba(0, 0, 0, .4); }
-.br-parts { display: grid; gap: 2px; }
-.br-part { display: grid; grid-template-columns: minmax(150px, 1fr) 2fr 60px; gap: 12px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--line); }
-.br-part .v { display: flex; gap: 6px; align-items: center; }
-.br-part b { text-align: right; }
-.br-part.bad .v svg.lucide { color: #e76624; }
-.br-part.good .v svg.lucide { color: var(--ok); }
-.br-part svg.lucide { color: var(--muted); }
-.br-part.total { border-bottom: 0; font-size: 15px; }
+.br-group { margin-top: 14px; }
+.br-group h3 { font-size: 13px; margin: 0 0 4px; display: flex; gap: 6px; align-items: center; }
+.br-group h3 .muted { font-weight: 400; font-size: 12px; }
+.br-row { display: grid; grid-template-columns: minmax(170px, 1.2fr) minmax(110px, auto) 80px minmax(0, 2fr) 44px; gap: 12px; align-items: center; padding: 5px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.br-row b { font-weight: 600; }
+.br-row .pts { text-align: right; }
+.br-row.total { background: rgba(255, 255, 255, .03); }
+.br-row.grand { margin-top: 12px; border-bottom: 0; font-size: 15px; }
+.br-scale { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lvl { justify-self: start; font-size: 11px; font-weight: 600; border: 1px solid; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.lvl-0 { color: var(--ok); }
+.lvl-1 { color: var(--muted); }
+.lvl-2 { color: var(--warn); }
+.lvl-3 { color: #e76624; }
+.lvl-4 { color: var(--bad); }
 .br-two { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
 .br-list { display: grid; gap: 8px; }
 .br-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 13px; min-width: 0; }
@@ -174,6 +181,6 @@ a.btn { text-decoration: none; }
 .br-foot { display: flex; gap: 6px; align-items: flex-start; margin: 0; }
 @media (max-width: 640px) {
   .top { flex-wrap: wrap; }
-  .br-part { grid-template-columns: 1fr 60px; }
-  .br-part .muted { display: none; }
+  .br-row { grid-template-columns: 1fr auto 72px 36px; }
+  .br-scale { display: none; }
 }

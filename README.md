@@ -28,18 +28,19 @@ Open **https://cc.situs.id/**. It asks for the shared situs.id Google sign-in (a
 how rotted one PC's screen time is, from the same *What they used* stretches and *Recently played* tracks. Pick the PC and 24 hours,
 7 days or 30 days.
 
-- Every stretch goes into one of six groups: work & learning, short-form & feeds (TikTok, Reels, YouTube Shorts, X, Reddit…), video &
-  streams, games (Roblox and other games), chat, everything else. The rules are lists of sites and app names at the top of `web/behavior.js`;
-  a tab title with brain rot words (skibidi, rizz, sigma, tung tung sahur…) counts as short-form.
-- A video or an unlisted page whose tab title has study words (tutorial, lecture, math, python, belajar, soal, pembahasan, materi,
-  rumus, kelas 10, UTBK…) counts as work & learning, so a math lecture on YouTube or a Google search for a formula is study. Not when
-  the title is about a game (Roblox, obby, Minecraft…), and brain rot words win over study words.
-- Score 0–100: a start of 25, plus points for short-form, games, video, chat, time between 00:00 and 05:00, hopping between apps
-  (more than 20 switches an hour) and brain rot words in titles and tracks, minus points for work & learning. The page lists every part, then a
-  verdict from *Big brain* to *Fully brainrotted* with a tip or two.
-- Also shown: attention span (median time on one thing), switches an hour, time after midnight, the longest game or feed stretch,
-  time by category, by hour of the day and by day (hover for details, *Table* for the numbers), the top things, the rot titles, Roblox games
-  and the soundtrack.
+- Every stretch goes into one of eight groups. Entertainment: short form (TikTok, Reels, YouTube Shorts), games (Roblox and other
+  games), non-productive video (YouTube, Netflix, Twitch…), social scrolling (Facebook, X, Reddit, Instagram feed…). Productivity:
+  working (work and study apps and sites), learning video, chat. And everything else. The rules are lists of sites and app names at
+  the top of `web/behavior.js`; a title with brain rot words (skibidi, rizz, tung tung sahur…) counts as short form, and a video
+  whose title has study words (tutorial, math, belajar, soal, rumus, UTBK…) and no game words is a learning video.
+- The scoring follows `CLAUDE.md`: every criterion is rated Great, Normal, Caution, Warning or Danger on its own scale, from time
+  **a day** (the period's total divided by the days the data covers, at least 1), never from shares of screen time. Only three totals
+  give points: total entertainment (0 / +20 / +40 / +60 / +80), total productivity (−20 / −10 / −5 / 0 / 0) and total behavior, the
+  average level of focus span, time after bedtime (23:00–05:00) and the longest entertainment streak (0 / +5 / +10 / +15 / +20).
+  Rot score = their sum, kept between 0 and 100, then a verdict from *Big brain* to *Fully brainrotted* with a tip or two.
+  *How the score adds up* shows every row with its value, level and scale.
+- Also shown: focus span, entertainment a day, time after bedtime, the longest streak, time by group, by hour of the day and by day
+  (hover for details, *Table* for the numbers), the top things, the rot titles, Roblox games and the soundtrack.
 - Hours and days are in the browser's local time. It sees only what was in front while someone was logged in, so a video left playing counts.
 - The Worker only hands out the rows (`GET /api/behavior?device=&days=`, at most 30 days and 50,000 stretches); the sorting and scoring
   happen in the browser. A rule change shows locally on reload; cc.situs.id needs `deploy_worker.py`, since `behavior.js` is bundled into the Worker. On a Worker without that endpoint the page falls back to the
@@ -93,6 +94,7 @@ Self-update means whoever controls the Worker (your Cloudflare account and token
 | `worker/cc.js` | The Worker: dashboard, API, agent sync, install codes. Routes are listed at the top. |
 | `worker/cc.jsonc` | Name, domain, D1 binding, owner emails, rate limit, files bundled as text modules. |
 | `web/` | Dashboard (`index.html`, `app.js`, `style.css`), bundled into the Worker. Refreshes every 5 seconds, not while the tab is hidden. |
+| `CLAUDE.md` | Rules for the brain rot page: what each criterion measures, its five-level scale, the points and their sources. |
 | `web/behavior.html`, `web/behavior.js` | The *Am I brain rot?* page (`/behavior`): classification rules, score and charts, all in the browser. Shares `style.css`. |
 | `agents/cc-agent.ps1` | The Windows agent (PowerShell 5.1). Syncs every 10 seconds. Log: `%LOCALAPPDATA%\cc-agent\agent.log`. |
 | `agents/wsl-status.sh` | Run inside WSL by the agent: services and sites. |
