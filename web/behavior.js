@@ -68,9 +68,11 @@ const CATS = [
   { key: 'chat', label: 'Chat', icon: 'message-circle', color: '#e24d8b' },
   { key: 'learn', label: 'Learning video', icon: 'graduation-cap', color: '#0aac23' },
   { key: 'social', label: 'Social scrolling', icon: 'newspaper', color: '#9887ef' },
+  { key: 'music', label: 'Music', icon: 'music', color: '#eb6263' },
   { key: 'other', label: 'Everything else', icon: 'shapes', color: '#6e7681' },
 ];
 const ENT = ['rot', 'social', 'video', 'games'];
+const NEUTRAL = ['music', 'other']; // shown, never scored
 const CAT = Object.fromEntries(CATS.map((c) => [c.key, c]));
 
 // Brain rot slang: in a tab title, a game name or a track, each hit is evidence.
@@ -83,6 +85,11 @@ const SHORT_HOSTS = /(^|\.)(tiktok\.com|likee\.video|kwai\.com)$/;
 const SOCIAL_HOSTS = /(^|\.)(instagram\.com|facebook\.com|fb\.com|x\.com|twitter\.com|threads\.(net|com)|reddit\.com|9gag\.com|snapchat\.com|pinterest\.[a-z.]+|tumblr\.com|linkedin\.com)$/;
 const VIDEO_HOSTS = /(^|\.)(youtube\.com|youtu\.be|netflix\.com|twitch\.tv|kick\.com|disneyplus\.com|hotstar\.com|primevideo\.com|vidio\.com|viu\.com|iq\.com|bilibili\.(com|tv)|crunchyroll\.com|wetv\.vip|dailymotion\.com|vimeo\.com)$/;
 const GAME_HOSTS = /(^|\.)(roblox\.com|poki\.com|crazygames\.com|miniclip\.com|itch\.io|chess\.com|lichess\.org|y8\.com|friv\.com|krunker\.io|slither\.io|agar\.io|steampowered\.com|epicgames\.com)$/;
+// Music is neutral: music apps and sites, and YouTube videos whose title says it is a music video or a song.
+// Loose words like "ft.", "cover", "remix" or "mix" are left out on purpose: on YouTube they are mostly gaming videos.
+const MUSIC_HOSTS = /(^|\.)(music\.youtube\.com|open\.spotify\.com|spotify\.com|soundcloud\.com|music\.apple\.com|deezer\.com|joox\.com|resso\.com|tidal\.com|bandcamp\.com|music\.amazon\.[a-z.]+)$/;
+const MUSIC_APPS = /spotify|apple music|itunes|deezer|joox|resso|tidal|soundcloud|youtube music|amazon music|winamp|musicbee|foobar|aimp/i;
+const MUSIC_TITLE = /official (music |lyric )?video|official audio|official mv|lyric video|\blyrics?\b|visuali[sz]er|[(\[](audio|mv|m\/v)[)\]]/i;
 const CHAT_HOSTS = /(^|\.)(web\.whatsapp\.com|whatsapp\.com|discord\.com|telegram\.org|messenger\.com|line\.me)$/;
 const WORK_HOSTS = /(^|\.)(github\.com|gitlab\.com|bitbucket\.org|stackoverflow\.com|stackexchange\.com|docs\.google\.com|classroom\.google\.com|drive\.google\.com|sheets\.google\.com|slides\.google\.com|meet\.google\.com|mail\.google\.com|wikipedia\.org|chatgpt\.com|claude\.ai|gemini\.google\.com|khanacademy\.org|duolingo\.com|coursera\.org|udemy\.com|edx\.org|w3schools\.com|developer\.mozilla\.org|ruangguru\.com|zenius\.net|quizizz\.com|wayground\.com|kahoot\.(it|com)|brainly\.(co\.id|com)|canva\.com|notion\.so|figma\.com|scholar\.google\.com|overleaf\.com|desmos\.com|geogebra\.org|codecademy\.com|leetcode\.com|replit\.com|codepen\.io|office\.com|microsoft365\.com|sharepoint\.com|cloudflare\.com|situs\.id)$/;
 const GAME_APPS = /roblox|steam|epic games|minecraft|valorant|genshin|honkai|zenless|fortnite|league of legends|riot client|battle\.net|osu!?|pubg|counter-strike|cs2|dota|among us|stumble guys|rocket league|apex|overwatch|gta|grand theft|terraria|stardew|hoyoplay|xbox|game ?bar|bluestacks|mobile legends|free fire|clash/i;
@@ -108,11 +115,13 @@ function classify(app, detail, url, game) {
       || /\s-\stiktok$/i.test(detail) || /^tiktok\b/i.test(detail)) cat = 'rot';
   else if (SOCIAL_HOSTS.test(host) || SOCIAL_APPS.test(app) || /\s[-|•]\s(instagram|facebook|reddit|x|threads)$/i.test(detail) || /^(instagram|facebook|reddit)\b/i.test(detail)) cat = 'social';
   else if (app === 'Roblox' || GAME_APPS.test(app) || GAME_HOSTS.test(host)) cat = 'games';
+  else if (MUSIC_HOSTS.test(host) || MUSIC_APPS.test(app)) cat = 'music';
   else if (VIDEO_HOSTS.test(host) || VIDEO_APPS.test(app) || /\s-\s(youtube|netflix|twitch)$/i.test(detail)) cat = 'video';
   else if (CHAT_HOSTS.test(host) || CHAT_APPS.test(app) || /whatsapp|discord|telegram/i.test(detail)) cat = 'chat';
   else if (WORK_HOSTS.test(host) || WORK_APPS.test(app)) cat = 'work';
   // Slang in a video title is short-form rot in long-form clothing.
   if (slang && (cat === 'video' || cat === 'other' || cat === 'social')) cat = 'rot';
+  else if (cat === 'video' && MUSIC_TITLE.test(detail)) cat = 'music';
   else if ((cat === 'video' || cat === 'other') && STUDY.test(detail) && !GAME_WORDS.test(detail)) cat = cat === 'video' ? 'learn' : 'work';
   return { cat, label, host, slang };
 }
@@ -342,6 +351,10 @@ function render(data, r, limited) {
         <span class="muted small br-scale" title="Great · Normal · Caution · Warning; past the last is Danger">${esc(x.scale)}</span>
         <b class="pts">${x === g.total ? (x.pts > 0 ? '+' : x.pts < 0 ? '−' : '') + Math.abs(x.pts) : ''}</b></div>`).join('')}
     </div>`).join('')}
+    <div class="br-group">
+      <h3>${icon('circle-dashed')}Not scored <span class="muted">· shown for the full picture</span></h3>
+      ${NEUTRAL.map((k) => `<div class="br-row"><span class="v">${esc(CAT[k].label)}</span><b>${short(r.byCat[k] / r.perDay)} a day</b><span></span><span class="muted small br-scale">${k === 'music' ? 'music apps, YouTube Music, music videos' : 'File Explorer, settings, unlisted sites…'}</span><b class="pts"></b></div>`).join('')}
+    </div>
     <div class="br-row total grand"><span class="v">Rot score</span><b></b><span></span><span class="muted small br-scale">${r.groups.map((g) => `${esc(g.title.toLowerCase())} ${g.total.pts < 0 ? '−' : '+'}${Math.abs(g.total.pts)}`).join(' ')}</span><b class="pts">${r.score}</b></div>
   </section>
 

@@ -108,6 +108,17 @@ rated. Example: focus span Warning (3), after bedtime Great (0), longest streak 
 - **Longest streak**: entertainment (short form, games, non-productive video, social scrolling) back to back; a gap of 5 minutes or
   more, or 5 minutes of anything else, ends the streak. This is the longest single streak in the period, not a daily average.
 
+## Neutral (not scored)
+
+| Group | What counts |
+|---|---|
+| **Music** | music apps (Spotify, Apple Music, JOOX, Resso…), music sites (YouTube Music, SoundCloud, Deezer, Bandcamp…), and YouTube videos whose title says it is a song: "Official Music Video", "Official Audio", "Lyric Video", "Lyrics", "Visualizer", "(Audio)", "(MV)". |
+| **Everything else** | anything not in another group: File Explorer, settings, unlisted sites. |
+
+Neutral time is shown in the charts and on the scorecard but is in no total, so it neither adds nor takes off points.
+Music is mostly background, so it is not entertainment. Loose title words ("ft.", "cover", "remix", "mix") do not make a video
+music: on the PCs' real data they were nearly all gaming videos. A music video with brain rot words still counts as short form.
+
 ## Score
 
 Only the three totals are scored; the other rows are shown with their level so the total can be explained.

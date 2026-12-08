@@ -17,7 +17,7 @@ Open **https://cc.situs.id/**. It asks for the shared situs.id Google sign-in (a
 - NVIDIA GPU temperature, load and memory via `nvidia-smi` (every 60 seconds, since each query can wake a laptop GPU)
 - Recently played: the last 15 tracks per PC (title, artist, app), saved when a new track starts playing and kept forever
 - Roblox games: which game is being played and for how long, one row per play session, kept forever. The agent reads the game's place id from the Roblox client log (`%LOCALAPPDATA%\Roblox\logs`) and the Worker looks the name up once from Roblox's public API. Needs agent `win-2.1` or newer (`win-2.2` adds the browser page links, `win-2.4` reads the whole Roblox log incrementally): reinstall with a new install code on each PC.
-- What they used: what was in front, one line per stretch with its length, kept forever. Browsers show `Chrome: <tab title>`, a link to the page when the agent could read the address bar (UI Automation; saved without the query string, so search words and tokens are not kept) (Chrome, Edge, Firefox, Brave, Opera, Vivaldi; only the tab in front), Roblox shows `Roblox game: <game name>`, every other app shows only its name (no window titles). A stretch continues while the same thing is reported within 2 minutes.
+- What they used: what was in front, one line per stretch with its length, kept forever. Browsers show `Chrome: <tab title>`, a link to the page when the agent could read the address bar (UI Automation; saved without the query string, so tokens are not kept from the address; search words still are, in the tab title: Google shows `<words> - Google Search`, a YouTube search `<words> - YouTube`) (Chrome, Edge, Firefox, Brave, Opera, Vivaldi; only the tab in front), Roblox shows `Roblox game: <game name>`, every other app shows only its name (no window titles). A stretch continues while the same thing is reported within 2 minutes.
 - Graph of the last hour: CPU %, memory %, CPU °C, GPU °C (one point a minute)
 - Services: Windows `sshd`, IIS, MySQL and Apache if present, plus WSL services when WSL is installed
 - Sites: each `/var/www/<folder>` in WSL as `<folder>.<domain>.local`, with HTTP status and git commit (WSL only)
@@ -28,9 +28,10 @@ Open **https://cc.situs.id/**. It asks for the shared situs.id Google sign-in (a
 how rotted one PC's screen time is, from the same *What they used* stretches and *Recently played* tracks. Pick the PC and 24 hours,
 7 days or 30 days.
 
-- Every stretch goes into one of eight groups. Entertainment: short form (TikTok, Reels, YouTube Shorts), games (Roblox and other
+- Every stretch goes into one of nine groups. Entertainment: short form (TikTok, Reels, YouTube Shorts), games (Roblox and other
   games), non-productive video (YouTube, Netflix, Twitch…), social scrolling (Facebook, X, Reddit, Instagram feed…). Productivity:
-  working (work and study apps and sites), learning video, chat. And everything else. The rules are lists of sites and app names at
+  working (work and study apps and sites), learning video, chat. Neutral, shown but never scored: music (Spotify, YouTube Music,
+  SoundCloud…, and YouTube music videos by title) and everything else. The rules are lists of sites and app names at
   the top of `web/behavior.js`; a title with brain rot words (skibidi, rizz, tung tung sahur…) counts as short form, and a video
   whose title has study words (tutorial, math, belajar, soal, rumus, UTBK…) and no game words is a learning video.
 - The scoring follows `CLAUDE.md`: every criterion is rated Great, Normal, Caution, Warning or Danger on its own scale, from time
