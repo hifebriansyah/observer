@@ -170,6 +170,31 @@ a.btn { text-decoration: none; }
 .lvl-2 { color: var(--warn); }
 .lvl-3 { color: #e76624; }
 .lvl-4 { color: var(--bad); }
+.lvl-b0 { color: var(--ok); }
+.lvl-b1 { color: var(--accent); }
+.lvl-b2 { color: var(--text); }
+.lvl-b3, .lvl-b4 { color: var(--muted); }
+.lvl-b4 { border-style: dashed; }
+.br-row[data-key] { cursor: pointer; }
+.br-row[data-key]:hover, .br-row[data-key]:focus-visible { background: rgba(88, 166, 255, .08); outline: none; }
+.br-row .v svg.lucide { width: 13px; height: 13px; margin-left: 4px; color: var(--muted); transition: transform .15s; }
+.br-row[aria-expanded="true"] .v svg.lucide { transform: rotate(180deg); }
+.br-drill { display: grid; gap: 14px; padding: 12px 14px 14px; margin: 0 0 6px; background: var(--bg); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; }
+.br-drill h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+.br-drill-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.br-dbar { display: grid; grid-template-columns: 110px minmax(0, 1fr) 64px; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
+.br-dbar .br-meter { grid-column: auto; }
+.br-dbar.wide { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 64px; }
+.br-dbar > span:last-child { text-align: right; }
+.br-dbar .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lvl-fill-0 { background: var(--ok); } .lvl-fill-1 { background: var(--muted); } .lvl-fill-2 { background: var(--warn); }
+.lvl-fill-3 { background: #e76624; } .lvl-fill-4 { background: var(--bad); }
+.br-hist { max-height: 340px; overflow: auto; display: grid; gap: 2px; }
+.br-h { display: grid; grid-template-columns: 120px 10px minmax(0, 1fr) 64px; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
+.br-h > span:last-child { text-align: right; }
+.br-h .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-h a { color: var(--accent); text-decoration: none; }
+.br-h a:hover { text-decoration: underline; }
 .br-two { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
 .br-list { display: grid; gap: 8px; }
 .br-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 13px; min-width: 0; }

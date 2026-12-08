@@ -36,10 +36,13 @@ how rotted one PC's screen time is, from the same *What they used* stretches and
   whose title has study words (tutorial, math, belajar, soal, rumus, UTBK…) and no game words is a learning video.
 - The scoring follows `CLAUDE.md`: every criterion is rated Great, Normal, Caution, Warning or Danger on its own scale, from time
   **a day** (the period's total divided by the days the data covers, at least 1), never from shares of screen time. Only three totals
-  give points: total entertainment (0 / +20 / +40 / +60 / +80), total productivity (−20 / −10 / −5 / 0 / 0) and total behavior, the
+  give points: total entertainment (0 / +20 / +40 / +60 / +80), total productivity (rated Great, Good, Fair, Low or Idle, since it is a bonus: −20 / −10 / −5 / 0 / 0) and total behavior, the
   average level of focus span, time after bedtime (23:00–05:00) and the longest entertainment streak (0 / +5 / +10 / +15 / +20).
   Rot score = their sum, kept between 0 and 100, then a verdict from *Big brain* to *Fully brainrotted* with a tip or two.
-  *How the score adds up* shows every row with its value, level and scale.
+  *How the score adds up* shows every row with its value, level and scale. Click a row (or press Enter on it) to open its history
+  underneath: time per day, the top items, and every stretch newest first (the latest 150) with its time, length and a link to the
+  page. Totals open all of their group, *After bedtime* the stretches that started 23:00–05:00, *Longest streak* the streak itself,
+  and *Tab hopping* shows how many stretches fall in each part of the focus span scale.
 - Also shown: focus span, entertainment a day, time after bedtime, the longest streak, time by group, by hour of the day and by day
   (hover for details, *Table* for the numbers), the top things, the rot titles, Roblox games and the soundtrack.
 - Hours and days are in the browser's local time. It sees only what was in front while someone was logged in, so a video left playing counts.

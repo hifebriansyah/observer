@@ -10,6 +10,8 @@ const icon = (name) => `<i data-lucide="${name}"></i>`;
 // ---- scales and points: keep in step with cc/CLAUDE.md
 const M = 60, HR = 3600;
 const LEVELS = ['Great', 'Normal', 'Caution', 'Warning', 'Danger'];
+// Productivity only takes points off, so its levels name the bonus, not a risk.
+const BONUS_LEVELS = ['Great', 'Good', 'Fair', 'Low', 'Idle'];
 // up: the value may be at most this for Great, Normal, Caution, Warning (above the last is Danger).
 // down: the value must be at least this (below the last is Danger).
 const SCALES = {
@@ -18,10 +20,10 @@ const SCALES = {
   video: { up: [30 * M, 1.5 * HR, 2.5 * HR, 4 * HR] },
   social: { up: [15 * M, 45 * M, 1.5 * HR, 2.5 * HR] },
   ent: { up: [HR, 3 * HR, 4 * HR, 6 * HR] },
-  work: { down: [4 * HR, 2 * HR, HR, 15 * M] },
-  learn: { down: [HR, 30 * M, 15 * M, 5 * M] },
-  chat: { down: [HR, 30 * M, 15 * M, 5 * M] },
-  prod: { down: [5 * HR, 3 * HR, 1.5 * HR, 30 * M] },
+  work: { down: [4 * HR, 2 * HR, HR, 15 * M], bonus: true },
+  learn: { down: [HR, 30 * M, 15 * M, 5 * M], bonus: true },
+  chat: { down: [HR, 30 * M, 15 * M, 5 * M], bonus: true },
+  prod: { down: [5 * HR, 3 * HR, 1.5 * HR, 30 * M], bonus: true },
   focus: { down: [150, 45, 25, 15] },
   bedtime: { up: [5 * M, 20 * M, 45 * M, 1.5 * HR] },
   streak: { up: [30 * M, HR, 2 * HR, 3 * HR] },
@@ -127,6 +129,7 @@ function classify(app, detail, url, game) {
 }
 
 // ---- analysis
+const dayStart = (ts) => { const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
 function analyze(data) {
   const since = data.since, end = data.now;
   const stretches = [];
@@ -142,7 +145,6 @@ function analyze(data) {
   const hours = Array.from({ length: 24 }, () => Object.fromEntries(CATS.map((c) => [c.key, 0])));
   const dayKeys = [];
   const days = {};
-  const dayStart = (ts) => { const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
   for (let d = dayStart(since); d < end; d = dayStart(d + DAY + 3600)) { dayKeys.push(d); days[d] = Object.fromEntries(CATS.map((c) => [c.key, 0])); }
   let night = 0;
   const things = {};
@@ -187,7 +189,7 @@ function analyze(data) {
   const streakSecs = streak ? streak.end - streak.start : 0;
 
   // Rows (rated, shown) and totals (rated and scored), as in cc/CLAUDE.md.
-  const row = (key, label, value, shown, lvl = levelOf(key, value)) => ({ key, label, value, shown, level: lvl, scale: scaleText(key) });
+  const row = (key, label, value, shown, lvl = levelOf(key, value)) => ({ key, label, value, shown, level: lvl, bonus: !!SCALES[key].bonus, scale: scaleText(key) });
   const dayRow = (key, label, secs) => row(key, label, daily(secs), `${short(daily(secs))} a day`);
   const chatDay = daily(byCat.chat);
   const entDay = daily(ENT.reduce((t, k) => t + byCat[k], 0));
@@ -214,7 +216,7 @@ function analyze(data) {
   const score = total ? Math.max(0, Math.min(100, groups.reduce((t, g) => t + g.total.pts, 0))) : null;
   return {
     total, byCat, hours, dayKeys, days, night, perDay, median, longest, longestRot, switchesPerHour, count: stretches.length,
-    groups, streak, streakSecs, entDay,
+    groups, streak, streakSecs, entDay, stretches,
     things: Object.values(things).sort((a, b) => b.secs - a.secs),
     rotTitles: topBy(stretches.filter((x) => (x.cat === 'rot' || x.slang) && x.detail), (x) => x.detail),
     games: topBy(stretches.filter((x) => x.app === 'Roblox' && x.game), (x) => x.game),
@@ -278,7 +280,7 @@ function list(items, empty, catOf) {
   }).join('')}</div>`;
 }
 
-const chip = (level) => `<span class="lvl lvl-${level}">${LEVELS[level]}</span>`;
+const chip = (level, bonus) => `<span class="lvl lvl-${bonus ? 'b' : ''}${level}">${(bonus ? BONUS_LEVELS : LEVELS)[level]}</span>`;
 
 function stat(ic, label, value, sub) {
   return `<div class="br-stat">${icon(ic)}<div><div class="muted small">${esc(label)}</div><div class="br-big">${esc(value)}</div>${sub ? `<div class="muted small br-sub" title="${esc(sub)}">${esc(sub)}</div>` : ''}</div></div>`;
@@ -346,14 +348,14 @@ function render(data, r, limited) {
     <p class="muted small">Every row gets a level; only the three totals give points. Rot score = entertainment + behavior + productivity, kept between 0 and 100.</p>
     ${r.groups.map((g) => `<div class="br-group">
       <h3>${icon(g.icon)}${esc(g.title)} <span class="muted">· ${esc(g.note)}</span></h3>
-      ${[...g.rows, g.total].map((x) => `<div class="br-row${x === g.total ? ' total' : ''}">
-        <span class="v">${esc(x.label)}</span><b>${esc(x.shown)}</b>${chip(x.level)}
-        <span class="muted small br-scale" title="Great · Normal · Caution · Warning; past the last is Danger">${esc(x.scale)}</span>
+      ${[...g.rows, g.total].map((x) => `<div class="br-row${x === g.total ? ' total' : ''}"${x.key === 'behavior' ? '' : ` data-key="${x.key}" role="button" tabindex="0" aria-expanded="false"`}>
+        <span class="v">${esc(x.label)}${x.key === 'behavior' ? '' : icon('chevron-down')}</span><b>${esc(x.shown)}</b>${chip(x.level, x.bonus)}
+        <span class="muted small br-scale" title="${x.bonus ? 'Great · Good · Fair · Low; below the last is Idle' : 'Great · Normal · Caution · Warning; past the last is Danger'}">${esc(x.scale)}</span>
         <b class="pts">${x === g.total ? (x.pts > 0 ? '+' : x.pts < 0 ? '−' : '') + Math.abs(x.pts) : ''}</b></div>`).join('')}
     </div>`).join('')}
     <div class="br-group">
       <h3>${icon('circle-dashed')}Not scored <span class="muted">· shown for the full picture</span></h3>
-      ${NEUTRAL.map((k) => `<div class="br-row"><span class="v">${esc(CAT[k].label)}</span><b>${short(r.byCat[k] / r.perDay)} a day</b><span></span><span class="muted small br-scale">${k === 'music' ? 'music apps, YouTube Music, music videos' : 'File Explorer, settings, unlisted sites…'}</span><b class="pts"></b></div>`).join('')}
+      ${NEUTRAL.map((k) => `<div class="br-row" data-key="${k}" role="button" tabindex="0" aria-expanded="false"><span class="v">${esc(CAT[k].label)}${icon('chevron-down')}</span><b>${short(r.byCat[k] / r.perDay)} a day</b><span></span><span class="muted small br-scale">${k === 'music' ? 'music apps, YouTube Music, music videos' : 'File Explorer, settings, unlisted sites…'}</span><b class="pts"></b></div>`).join('')}
     </div>
     <div class="br-row total grand"><span class="v">Rot score</span><b></b><span></span><span class="muted small br-scale">${r.groups.map((g) => `${esc(g.title.toLowerCase())} ${g.total.pts < 0 ? '−' : '+'}${Math.abs(g.total.pts)}`).join(' ')}</span><b class="pts">${r.score}</b></div>
   </section>
@@ -433,6 +435,7 @@ async function load() {
       return;
     }
     const r = analyze(data);
+    current = r;
     render(data, r, !!data.fallback);
     status.textContent = `updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
   } catch (e) {
@@ -441,6 +444,84 @@ async function load() {
   }
   lucide.createIcons();
 }
+
+// ---- drill-down: a click on a scorecard row shows what is behind it
+let current = null; // the analysis on screen
+const PROD = ['work', 'learn', 'chat'];
+const FILTERS = {
+  ent: (x) => ENT.includes(x.cat),
+  prod: (x) => PROD.includes(x.cat),
+  bedtime: (x) => { const h = new Date(x.start * 1000).getHours(); return h >= BEDTIME || h < WAKE; },
+  streak: (x, r) => !!r.streak && ENT.includes(x.cat) && x.start >= r.streak.start && x.start < r.streak.end,
+  focus: () => true,
+};
+const when = (ts) => new Date(ts * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const safeUrl = (u) => (/^https?:\/\//.test(u || '') ? u : '');
+
+function drill(key, r) {
+  const list = r.stretches.filter((x) => (FILTERS[key] ? FILTERS[key](x, r) : x.cat === key));
+  if (!list.length) return `<div class="br-drill"><p class="muted small">Nothing recorded for this in the period.</p></div>`;
+  const color = CAT[key]?.color || '#58a6ff';
+  const total = list.reduce((t, x) => t + x.secs, 0);
+  // Time per day (split at midnight, local time).
+  const perDay = Object.fromEntries(r.dayKeys.map((k) => [k, 0]));
+  for (const x of list) {
+    for (let t0 = x.start; t0 < x.end;) {
+      const k = dayStart(t0), t1 = Math.min(x.end, dayStart(k + DAY + 3600)); // next midnight, safe across DST
+      if (k in perDay) perDay[k] += t1 - t0;
+      t0 = t1;
+    }
+  }
+  const dayMax = Math.max(1, ...Object.values(perDay));
+  const bars = (rows) => rows.map(([label, secs, extra]) => `<div class="br-dbar"><span class="muted">${esc(label)}</span>
+    <div class="br-meter"><span style="width:${(secs / dayMax * 100).toFixed(1)}%;background:${color}"></span></div><span>${extra ?? short(secs)}</span></div>`).join('');
+  let left;
+  if (key === 'focus') {
+    // How the stretches spread over the focus span scale: explains the median.
+    const edges = [[0, 15, 'Under 15s', 4], [15, 25, '15–25s', 3], [25, 45, '25–45s', 2], [45, 150, '45s–2m 30s', 1], [150, Infinity, '2m 30s and more', 0]];
+    const counts = edges.map(([a, b]) => list.filter((x) => x.secs >= a && x.secs < b).length);
+    const cmax = Math.max(1, ...counts);
+    left = `<div><h4>Stretches by length</h4>${edges.map(([, , label, lvl], i) => `<div class="br-dbar"><span class="muted">${label}</span>
+      <div class="br-meter"><span style="width:${(counts[i] / cmax * 100).toFixed(1)}%" class="lvl-fill-${lvl}"></span></div><span>${counts[i]}</span></div>`).join('')}</div>`;
+  } else {
+    left = `<div><h4>Per day</h4>${bars(r.dayKeys.map((k) => [new Date(k * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }), perDay[k]]))}</div>`;
+  }
+  const top = topBy(list, (x) => x.label, 8);
+  const topMax = top[0]?.secs || 1;
+  const recent = [...list].sort((a, b) => b.start - a.start);
+  const shown = recent.slice(0, 150);
+  return `<div class="br-drill">
+    <div class="br-drill-cols">
+      ${left}
+      <div><h4>Top</h4>${top.map((t) => `<div class="br-dbar wide"><span class="v" title="${esc(t.label)}">${esc(t.label)}</span>
+        <div class="br-meter"><span style="width:${(t.secs / topMax * 100).toFixed(1)}%;background:${color}"></span></div><span>${short(t.secs)}</span></div>`).join('')}</div>
+    </div>
+    <div><h4>History · ${list.length} stretch${list.length === 1 ? '' : 'es'}, ${short(total)}</h4>
+      <div class="br-hist">${shown.map((x) => {
+        const url = safeUrl(x.url);
+        const label = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}">${esc(x.label)}</a>` : esc(x.label);
+        return `<div class="br-h"><span class="muted">${when(x.start)}</span><span class="sw" style="background:${CAT[x.cat].color}" title="${esc(CAT[x.cat].label)}"></span><span class="v">${label}</span><span class="muted">${short(x.secs)}</span></div>`;
+      }).join('')}${recent.length > shown.length ? `<p class="muted small">and ${recent.length - shown.length} older</p>` : ''}</div>
+    </div>
+  </div>`;
+}
+
+function toggleDrill(row) {
+  const next = row.nextElementSibling;
+  if (next?.classList.contains('br-drill')) { next.remove(); row.setAttribute('aria-expanded', 'false'); return; }
+  row.insertAdjacentHTML('afterend', drill(row.dataset.key, current));
+  row.setAttribute('aria-expanded', 'true');
+  lucide.createIcons();
+}
+const outEl = document.getElementById('out');
+outEl.addEventListener('click', (e) => {
+  const row = e.target.closest('.br-row[data-key]');
+  if (row && current) toggleDrill(row);
+});
+outEl.addEventListener('keydown', (e) => {
+  const row = e.target.closest?.('.br-row[data-key]');
+  if (row && current && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleDrill(row); }
+});
 
 document.getElementById('device').addEventListener('change', (e) => {
   device = e.target.value;

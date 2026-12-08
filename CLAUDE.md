@@ -8,7 +8,7 @@ file, and this file first when the rules change.
 
 ## Levels
 
-Every criterion is rated on the same five levels, best to worst:
+Entertainment and behavior are rated on these five levels, best to worst (productivity has its own names, see below):
 
 | Level | Meaning |
 |---|---|
@@ -61,22 +61,24 @@ teens add about 1.5 hours of games or leisure computer use. Great (≤ 1h), Warn
 are not from a source. The guideline counts every screen in the day (TV, phone, PC) while this page sees only the PC, so 3 hours
 on the PC alone already uses the whole budget; lower Normal to 2 hours if the scale should leave room for the phone and TV.
 
-## Time based: productivity (less time is worse)
+## Time based: productivity (a bonus: more time takes points off)
 
 Hours **a day**, at least:
 
-| Criterion | Great | Normal | Caution | Warning | Danger |
+| Criterion | Great | Good | Fair | Low | Idle |
 |---|---|---|---|---|---|
 | Working | ≥ 4h | ≥ 2h | ≥ 1h | ≥ 15m | < 15m |
 | Learning video | ≥ 1h | ≥ 30m | ≥ 15m | ≥ 5m | < 5m |
 | Chat (socialize) | ≥ 1h | ≥ 30m | ≥ 15m | ≥ 5m | < 5m |
 | **Total productivity** | ≥ 5h | ≥ 3h | ≥ 1h 30m | ≥ 30m | < 30m |
 
-**Total productivity** is the three rows above added up, rated on its own (chat counted only up to 3 hours). The three Normal
-limits add up to 3h and the three Caution limits to 1h 30m; Normal ≥ 3h also matches the 2h 50m of real work a day office workers
+**Total productivity** is the three rows above added up, rated on its own (chat counted only up to 3 hours). The three Good
+limits add up to 3h and the three Fair limits to 1h 30m; Good ≥ 3h also matches the 2h 50m of real work a day office workers
 report. Great (≥ 5h) is a pick, not from a source.
 
-For these, Caution means *less* productive than average (one step worse than Normal).
+Productivity only takes points off (a bonus), so it has its own five levels, named for the bonus and not as a risk:
+**Great, Good, Fair, Low, Idle**. Low and Idle give no bonus; neither is a penalty. On the page they are green, blue, plain, gray
+and dashed gray, never the warning colors.
 
 What counts:
 
@@ -84,9 +86,9 @@ What counts:
   Stack Overflow, ChatGPT/Claude, Ruangguru, Zenius, Quizizz, Wikipedia…), and pages whose title has study words.
 - **Learning video**: a video (YouTube etc.) whose title has study words (tutorial, lecture, math, python, belajar, soal,
   pembahasan, materi, rumus, kelas 10, UTBK…) and no game words. Today the page puts these under work; they need their own group.
-- **Chat (socialize)**: WhatsApp, Discord, Telegram, LINE, Messenger. More than 3 hours of chat a day is rated Normal, not Great.
+- **Chat (socialize)**: WhatsApp, Discord, Telegram, LINE, Messenger. More than 3 hours of chat a day is rated Good, not Great.
 
-Why: office workers report about 2h 50m of real work a day (VoucherCloud survey), so 2 hours is Normal and 4 is Great.
+Why: office workers report about 2h 50m of real work a day (VoucherCloud survey), so 2 hours is Good and 4 is Great.
 
 ## Behavior based
 
@@ -126,7 +128,7 @@ Only the three totals are scored; the other rows are shown with their level so t
 | Total | Great | Normal | Caution | Warning | Danger |
 |---|---|---|---|---|---|
 | Total entertainment | 0 | +20 | +40 | +60 | +80 |
-| Total productivity | −20 | −10 | −5 | 0 | 0 |
+| Total productivity (Great, Good, Fair, Low, Idle) | −20 | −10 | −5 | 0 | 0 |
 | Total behavior | 0 | +5 | +10 | +15 | +20 |
 
 **Rot score** = entertainment + behavior + productivity, kept between 0 and 100. Each entertainment level lands in its own verdict
