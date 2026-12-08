@@ -4,7 +4,7 @@
 # runs them and sends the results back at once.
 # WSL services and /var/www sites are added only if WSL is installed.
 $ErrorActionPreference = 'Continue'
-$AgentVersion = 'win-2.8'
+$AgentVersion = 'win-2.9'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Cfg = Get-Content (Join-Path $Dir 'config.json') -Raw | ConvertFrom-Json
@@ -25,6 +25,51 @@ public static class CCWin {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
 }
 "@
+
+# Screen off: Windows tells a hidden window when the display turns off, dims or comes back (GUID_CONSOLE_DISPLAY_STATE).
+# State 0 = off, 1 = on, 2 = dimmed. If this cannot start, the screen counts as on.
+try {
+  Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @"
+using System; using System.Runtime.InteropServices; using System.Threading; using System.Windows.Forms;
+public class CCDisplay : NativeWindow {
+  [DllImport("user32.dll")] static extern IntPtr RegisterPowerSettingNotification(IntPtr h, ref Guid g, int flags);
+  static Guid ConsoleDisplay = new Guid("6FE69556-704A-47A0-8F24-C28D936FDA47");
+  public static volatile int State = 1;
+  public static volatile bool Known = false;
+  [StructLayout(LayoutKind.Sequential, Pack = 4)] struct Setting { public Guid PowerSetting; public int DataLength; public int Data; }
+  public static void Start() {
+    var t = new Thread(() => {
+      var w = new CCDisplay();
+      w.CreateHandle(new CreateParams());
+      RegisterPowerSettingNotification(w.Handle, ref ConsoleDisplay, 0);
+      Application.Run();
+    });
+    t.IsBackground = true; t.SetApartmentState(ApartmentState.STA); t.Start();
+  }
+  protected override void WndProc(ref Message m) {
+    if (m.Msg == 0x218 && m.WParam.ToInt64() == 0x8013) {
+      var st = (Setting)Marshal.PtrToStructure(m.LParam, typeof(Setting));
+      if (st.PowerSetting == ConsoleDisplay) { State = st.Data & 0xFF; Known = true; }
+    }
+    base.WndProc(ref m);
+  }
+}
+"@
+  [CCDisplay]::Start()
+} catch { Write-Log "display state: $_" }
+
+# 'locked' while the lock screen is up in this user's session, 'off' while the display is off, otherwise nothing.
+# Either way nothing counts as in front, so that time is not activity (screen time, brain rot).
+$MySession = (Get-Process -Id $PID).SessionId
+function Get-ScreenState {
+  try { if (@(Get-Process -Name LogonUI -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $MySession }).Count) { return 'locked' } } catch {}
+  try {
+    $h = [CCWin]::GetForegroundWindow(); $procId = 0
+    if ($h -ne [IntPtr]::Zero) { [void][CCWin]::GetWindowThreadProcessId($h, [ref]$procId); if ((Get-Process -Id $procId -ErrorAction SilentlyContinue).ProcessName -eq 'LockApp') { return 'locked' } }
+  } catch {}
+  try { if ([CCDisplay]::Known -and [CCDisplay]::State -eq 0) { return 'off' } } catch {}
+  return $null
+}
 
 function Get-AppName($p) {
   try { if ($p.MainModule.FileVersionInfo.FileDescription) { return $p.MainModule.FileVersionInfo.FileDescription.Trim() } } catch {}
@@ -363,9 +408,10 @@ function New-Report {
   $r.id = $Cfg.id; $r.name = $Cfg.name; $r.hostname = $env:COMPUTERNAME; $r.agent = $AgentVersion
   $r.apps = @(Get-OpenApps)
   $g = @(Get-Gpus); if ($g.Count) { $r.gpus = $g }
-  $f = Get-Focus; if ($f) { $r.focus = $f }
+  $scr = Get-ScreenState
+  if ($scr) { $r.screen = $scr } else { $f = Get-Focus; if ($f) { $r.focus = $f } }
   $m = Get-Media; if ($m) { $r.media = $m }
-  $rb = Get-Roblox; if ($rb) { $r.roblox = $rb }
+  $rb = Get-Roblox; if ($rb -and -not $scr) { $r.roblox = $rb }   # still read, so the log position keeps up
   if ($script:RbxDbg) { $r.roblox_debug = $script:RbxDbg }
   $w = Get-WslStatus
   $r.services = @(Get-WinServices) + @($w.services)

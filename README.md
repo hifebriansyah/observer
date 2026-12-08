@@ -70,7 +70,8 @@ how rotted one PC's screen time is, from the same *Recent apps* stretches and *R
   and a legend with time and share); *By hour of the day* and *By day* side by side on wide screens (hover for details, *Table*
   for the numbers); the scorecard as a table; then four cards: Top things, Exhibit A (the rot titles), Roblox games and the
   soundtrack (plays per artist), 8 items each.
-- Hours and days are in the browser's local time. It sees only what was in front while someone was logged in, so a video left playing counts.
+- Hours and days are in the browser's local time. It sees only what was in front while someone was logged in, so a video left playing counts,
+  unless the PC is locked or Windows turned the screen off (agent `win-2.9`): that time is not activity at all.
 - The Worker only hands out the rows (`GET /api/behavior?device=&days=`, at most 30 days and 50,000 stretches); the sorting and scoring
   happen in the browser. A rule change shows locally on reload; cc.situs.id needs `deploy_worker.py`, since `behavior.js` is bundled into the Worker. On a Worker without that endpoint the page falls back to the
   dashboard's latest 30 stretches per PC and says so.
@@ -97,6 +98,10 @@ user's session, which is needed to see the focused window and media) and starts 
 keeps its device id.
 
 The agent runs only while someone is logged in to Windows. After a restart the PC shows offline until you log in.
+From `win-2.9` the agent sends nothing as in front while the PC is locked (the lock screen is up in its session) or the display is off
+(Windows reports the display state to a hidden window). The card's Focus then says *Locked* or *Screen off*, Roblox time pauses, and
+no activity is recorded, so neither counts as screen time on the brain rot page. Media keeps being recorded (music with the screen off is still music).
+A monitor switched off at its own button is not seen.
 In Task Manager it is a hidden `powershell.exe` (under a `conhost.exe`) whose command line contains `cc-agent.ps1`.
 
 ## Agent self-update
@@ -123,7 +128,7 @@ Self-update means whoever controls the Worker (your Cloudflare account and token
 |---|---|
 | `worker/cc.js` | The Worker: dashboard, API, agent sync, install codes. Routes are listed at the top. |
 | `worker/cc.jsonc` | Name, domain, D1 binding, owner emails, rate limit, files bundled as text modules. |
-| `web/` | Dashboard (`index.html`, `app.js`, `style.css`), bundled into the Worker. Refreshes every 5 seconds, not while the tab is hidden. |
+| `web/` | Dashboard (`index.html`, `app.js`, `style.css`), bundled into the Worker. Refreshes every 5 seconds, not while the tab is hidden. Each refresh asks only for rows newer than the ones it holds (`/api/devices?cur=`, through the indexes), since D1's free plan allows 5 million row reads a day and a refresh that ranked whole tables used about 16,000 (the limit ran out on 8 Dec 2026: every API call and agent sync failed until midnight UTC). |
 | `CLAUDE.md` | Rules for the brain rot page: what each criterion measures, its five-level scale, the points and their sources. |
 | `web/behavior.html`, `web/behavior.js` | The *Am I brain rot?* page (`/behavior`): classification rules, score and charts, all in the browser. Shares `style.css`. |
 | `web/shell.js` | The sidebar and narrow-screen top bar, the same on every page. A page sets `<body data-page="…">` and loads it before its own script. |

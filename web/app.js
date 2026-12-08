@@ -134,7 +134,8 @@ function card(d, now) {
 
   // What is in front now, open apps, the recent stretches ("what they used") and Roblox games.
   const focusNow = d.online
-    ? (r.focus?.app ? `<div><div class="focus-app">${esc(r.focus.app)}</div>${r.focus.title ? `<div class="focus-sub" title="${esc(r.focus.title)}">${esc(r.focus.title)}</div>` : ''}</div>` : '<p class="none">Nothing in front</p>')
+    ? (r.screen ? `<div><div class="focus-app">${r.screen === 'locked' ? 'Locked' : 'Screen off'}</div><div class="focus-sub">Not counted as screen time</div></div>`
+      : r.focus?.app ? `<div><div class="focus-app">${esc(r.focus.app)}</div>${r.focus.title ? `<div class="focus-sub" title="${esc(r.focus.title)}">${esc(r.focus.title)}</div>` : ''}</div>` : '<p class="none">Nothing in front</p>')
     : `<div><div class="focus-app">Sleeping or powered off</div>${r.focus?.app ? `<div class="focus-sub">Last app: ${esc(r.focus.app)}${r.focus.title ? ` — ${esc(r.focus.title)}` : ''}</div>` : ''}</div>`;
   const appList = d.online ? (r.apps || []).map((a) => (typeof a === 'string' ? { name: a } : a)) : [];
   const openBtn = ctl && (d.start_apps || []).length
@@ -222,11 +223,46 @@ function card(d, now) {
   </article>`;
 }
 
+// The lists the page already holds per device. Each poll sends the newest id/time of each list (a cursor) and the API returns only
+// rows from there on (d.inc), so a poll reads a handful of database rows instead of whole tables (D1 free plan: 5M reads a day).
+const ACTIVITY_KEEP = 60, MEDIA_KEEP = 15;
+let store = {};
+function cursorQuery() {
+  const c = {};
+  for (const [id, s] of Object.entries(store)) {
+    c[id] = [s.activity[0]?.id || 0, s.media_history[0]?.ts || 0, s.roblox_history[0]?.id || 0, s.history[s.history.length - 1]?.ts || 0];
+  }
+  return Object.keys(c).length ? `?cur=${encodeURIComponent(JSON.stringify(c))}` : '';
+}
+function mergeLists(data) {
+  const byId = (fresh, old, n) => {
+    const ids = new Set(fresh.map((x) => x.id));
+    return [...fresh, ...old.filter((x) => !ids.has(x.id))].sort((a, b) => b.id - a.id).slice(0, n);
+  };
+  const next = {};
+  for (const d of data.devices) {
+    const s = store[d.id];
+    const lists = !d.inc || !s
+      ? { activity: d.activity || [], media_history: d.media_history || [], roblox_history: d.roblox_history || [], history: d.history || [] }
+      : {
+        activity: byId(d.activity || [], s.activity, ACTIVITY_KEEP),
+        roblox_history: byId(d.roblox_history || [], s.roblox_history, MEDIA_KEEP),
+        media_history: [...(d.media_history || []), ...s.media_history].slice(0, MEDIA_KEEP),
+        history: [...s.history, ...(d.history || [])].filter((p) => p.ts > data.now - 3600),
+      };
+    next[d.id] = lists;
+    Object.assign(d, lists);
+  }
+  store = next;
+}
+
 async function refresh() {
   try {
-    const res = await fetch(`${API}/devices`, { cache: 'no-store' });
+    const res = await fetch(`${API}/devices${cursorQuery()}`, { cache: 'no-store' });
     if (res.status === 401 || res.status === 403) { location.reload(); return; }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    mergeLists(data);
     if (data.me) ccShell.setMe(data.me.email);
     devicesById = Object.fromEntries(data.devices.map((d) => [d.id, d]));
     const online = data.devices.filter((d) => d.online).length;

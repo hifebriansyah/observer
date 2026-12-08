@@ -407,7 +407,7 @@ function render(data, r, limited) {
     <section class="panel"><h3>Soundtrack</h3>${tracksBlock(r.tracks)}</section>
   </div>
 
-  <p class="muted small br-foot">For fun, not a diagnosis. It sees only what was in front on this PC while someone was logged in: browser tabs by title and address, Roblox by game, other apps by name. A video left playing while you made dinner still counts.</p>`;
+  <p class="muted small br-foot">For fun, not a diagnosis. It sees only what was in front on this PC while someone was logged in and it was unlocked with the screen on: browser tabs by title and address, Roblox by game, other apps by name. A video left playing while you made dinner still counts.</p>`;
   lucide.createIcons();
 }
 

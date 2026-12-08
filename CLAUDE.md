@@ -22,7 +22,9 @@ How the time is counted:
 
 - **A day** = the period's total divided by the days the data covers (from the first stretch in the period to now, at least 1 day).
   The same 1 hour scores the same whatever else was done that day: never rate a share of screen time.
-- Times are the browser's local time. Only time with something in front while someone is logged in counts.
+- Times are the browser's local time. Only time with something in front while someone is logged in counts, and (from agent
+  `win-2.9`) not while the PC is locked or the screen is off. A screen turned off with its own button is not seen; a lock shorter
+  than 2 minutes on the same tab can still be counted, since the same tab within 2 minutes is one stretch.
 - Boundaries: "≤ 1h" means up to and including 1 hour; the next level starts above it.
 
 ## Time based: entertainment (more time is worse)

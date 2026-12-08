@@ -133,7 +133,7 @@ export default {
         if (path === "/style.css") return text(STYLE, "text/css; charset=utf-8");
         if (path === "/behavior.js") return text(BEHAVIOR_JS, "text/javascript; charset=utf-8");
         if (path === "/shell.js") return text(SHELL_JS, "text/javascript; charset=utf-8");
-        if (path === "/api/devices") return await devices(env, who.user);
+        if (path === "/api/devices") return await devices(env, url, who.user);
         if (path === "/api/behavior") return await behavior(env, url, who.user);
       }
       if (method === "POST" && path.startsWith("/api/")) {
@@ -252,7 +252,7 @@ async function sync(request, env, ctx) {
 
   if (Math.random() < 0.01) {
     ctx.waitUntil(db.batch([
-      db.prepare("DELETE FROM history WHERE ts < ?").bind(t - KEEP_SECONDS),
+      db.prepare("DELETE FROM history WHERE device IN (SELECT id FROM devices) AND ts < ?").bind(t - KEEP_SECONDS),
       db.prepare("DELETE FROM commands WHERE created < ?").bind(t - KEEP_SECONDS),
       db.prepare("DELETE FROM install_codes WHERE expires < ?").bind(t - KEEP_SECONDS),
     ]));
@@ -313,36 +313,56 @@ const expireStmt = (db, t) => db.prepare(`UPDATE commands SET status = 'failed',
   WHERE status IN ('pending', 'sent') AND created < ?2`).bind(t, t - COMMAND_TIMEOUT);
 
 // ---- dashboard data
-async function devices(env, user) {
+// D1's free plan allows 5 million row reads a day, and the dashboard polls every 5 seconds, so every query here goes through an
+// index and reads only rows the page does not have yet: the page sends, per device, the newest activity id, track time, Roblox
+// session id and history time it holds (?cur={"<id>":[act,med,rbx,hist]}), and gets back only rows from there on
+// (the newest activity and Roblox rows again, since their last_seen moves). A device without a cursor gets its full lists.
+function cursors(url) {
+  let raw = {};
+  try { raw = JSON.parse(url.searchParams.get("cur") || "{}"); } catch {}
+  const out = {};
+  if (raw && typeof raw === "object") {
+    for (const [id, v] of Object.entries(raw).slice(0, 100)) {
+      if (Array.isArray(v) && v.length === 4) out[id] = v.map((x) => Math.max(0, Math.floor(Number(x)) || 0));
+    }
+  }
+  return out;
+}
+async function devices(env, url, user) {
   const db = env.DB;
   const t = now();
-  const [, devs, hist, cmds, tracks, rbx, acts] = await db.batch([
+  const cur = cursors(url);
+  const [, devs, cmds] = await db.batch([
     expireStmt(db, t),
     db.prepare("SELECT id, name, first_seen, last_seen, remote_ip, report, start_apps FROM devices ORDER BY name COLLATE NOCASE"),
-    db.prepare("SELECT device, ts, cpu, mem, temp, gpu_temp FROM history WHERE ts > ? ORDER BY ts").bind(t - 3600),
     db.prepare("SELECT id, device, action, arg, label, status, result, by_email, created, done_at FROM commands WHERE created > ? ORDER BY id DESC LIMIT 500").bind(t - KEEP_SECONDS),
-    db.prepare(`SELECT device, ts, title, artist, app FROM (
-        SELECT *, ROW_NUMBER() OVER (PARTITION BY device ORDER BY ts DESC) AS n FROM media_history
-      ) WHERE n <= ?1 ORDER BY device, ts DESC`).bind(MEDIA_SHOWN),
-    db.prepare(`SELECT device, place_id, started, last_seen, name FROM (
-        SELECT h.*, g.name, ROW_NUMBER() OVER (PARTITION BY h.device ORDER BY h.id DESC) AS n
-        FROM roblox_history h LEFT JOIN roblox_games g ON g.place_id = h.place_id
-      ) WHERE n <= ?1 ORDER BY device, started DESC`).bind(MEDIA_SHOWN),
-    db.prepare(`SELECT device, app, detail, place_id, url, started, last_seen, name FROM (
-        SELECT a.*, g.name, ROW_NUMBER() OVER (PARTITION BY a.device ORDER BY a.id DESC) AS n
-        FROM activity a LEFT JOIN roblox_games g ON g.place_id = a.place_id
-      ) WHERE n <= ?1 ORDER BY device, started DESC`).bind(ACTIVITY_SHOWN),
   ]);
-  const out = devs.results.map((d) => ({
+  const per = [];
+  for (const d of devs.results) {
+    const [act, med, rbx, hist] = cur[d.id] || [0, 0, 0, 0];
+    per.push(
+      db.prepare(`SELECT a.id, a.app, a.detail, a.place_id, a.url, a.started, a.last_seen, g.name
+          FROM activity a LEFT JOIN roblox_games g ON g.place_id = a.place_id
+          WHERE a.device = ?1 AND a.id >= ?2 ORDER BY a.id DESC LIMIT ?3`).bind(d.id, act, ACTIVITY_SHOWN),
+      db.prepare("SELECT ts, title, artist, app FROM media_history WHERE device = ?1 AND ts > ?2 ORDER BY ts DESC LIMIT ?3").bind(d.id, med, MEDIA_SHOWN),
+      db.prepare(`SELECT h.id, h.place_id, h.started, h.last_seen, g.name
+          FROM roblox_history h LEFT JOIN roblox_games g ON g.place_id = h.place_id
+          WHERE h.device = ?1 AND h.id >= ?2 ORDER BY h.id DESC LIMIT ?3`).bind(d.id, rbx, MEDIA_SHOWN),
+      db.prepare("SELECT ts, cpu, mem, temp, gpu_temp FROM history WHERE device = ?1 AND ts > ?2 ORDER BY ts").bind(d.id, Math.max(hist, t - 3600)),
+    );
+  }
+  const rows = per.length ? await db.batch(per) : [];
+  const out = devs.results.map((d, i) => ({
     id: d.id, name: d.name, first_seen: d.first_seen, last_seen: d.last_seen, remote_ip: d.remote_ip,
     online: t - d.last_seen <= ONLINE_SECONDS,
+    inc: !!cur[d.id],   // the lists below hold only what is new since the page's cursor
     report: safeParse(d.report, {}),
     start_apps: safeParse(d.start_apps, []),
-    history: hist.results.filter((h) => h.device === d.id).map(({ device, ...h }) => h),
     commands: cmds.results.filter((c) => c.device === d.id).slice(0, 6).map(({ device, ...c }) => c),
-    activity: acts.results.filter((x) => x.device === d.id).map(({ device, ...x }) => x),
-    roblox_history: rbx.results.filter((x) => x.device === d.id).map(({ device, ...x }) => x),
-    media_history: tracks.results.filter((x) => x.device === d.id).map(({ device, ...x }) => x),
+    activity: rows[i * 4].results,
+    media_history: rows[i * 4 + 1].results,
+    roblox_history: rows[i * 4 + 2].results,
+    history: rows[i * 4 + 3].results,
   }));
   return json({ now: t, me: { email: user.email, name: user.name, picture: user.picture }, devices: out });
 }
