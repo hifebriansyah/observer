@@ -6,7 +6,8 @@ Repo: [hifebriansyah/observer](https://github.com/hifebriansyah/observer) (this 
 agent key is git-ignored; the deploy tools still read `for-fun/.env` and `auth/.env` from outside the repo.
 
 Open **https://cc.situs.id/**. It asks for the shared situs.id Google sign-in (auth.situs.id), and only the accounts in
-`OWNER_EMAILS` (worker/cc.jsonc, now `hifebriansyah@gmail.com`) get in. Everyone else gets "Not allowed".
+`OWNER_EMAILS` (worker/cc.jsonc, now `hifebriansyah@gmail.com`, `arvin.sulaiman@gmail.com` and `basilsulaiman19@gmail.com`) get in, all
+with the same rights (every PC, commands, Add device, Report). Everyone else gets "Not allowed".
 
 ## Look
 
