@@ -100,7 +100,8 @@ What counts:
   Also a video (YouTube etc.) whose title has study words (tutorial, lecture, math, python, belajar, soal,
   pembahasan, materi, rumus, kelas 10, UTBK…) or knowledge words for maker, tech and science videos (ESP32, Arduino, Raspberry Pi,
   electronics, DIY, robot, 3D print, engineering, science, documentary, explained, how to, how it works, built/building, laptop, GPU,
-  device, gadget, technology, invention), and no game words (Roblox, Minecraft, Plane Crazy, Brookhaven, Rivals, Trailmakers…).
+  device, gadget, technology, invention) or cooking words (recipe, cook, cooking, baking, resep, masak, memasak, masakan; not
+  "let him cook", which is slang; not mukbang or food reviews, which are watched for fun), and no game words (Roblox, Minecraft, Plane Crazy, Brookhaven, Rivals, Trailmakers…).
   Knowledge words only count for videos: a web page with "DIY" in its title stays where it is.
 - **Socialize**: WhatsApp, Discord, Telegram, LINE, Messenger. More than 3 hours of it a day is rated Great, not Excellent.
 - **Positive searches**: searches (read the same way as negative searches, see Behavior) whose words have the study or knowledge

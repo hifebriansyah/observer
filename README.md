@@ -54,7 +54,7 @@ how rotted one PC's screen time is, from the same *Recent apps* stretches and *R
   SoundCloud…, and YouTube music videos by title) and everything else. The rules are lists of sites and app names at
   the top of `web/behavior.js`; a title with brain rot words (skibidi, rizz, tung tung sahur…) counts as short form, and a video
   whose title has study words (tutorial, math, belajar, soal, rumus, UTBK…) or maker/tech/science words (ESP32, Arduino, DIY, robot,
-  science, how to, built…) and no game words counts as learning. YouTube pages that never name the video (YouTube on TV, the home page,
+  science, how to, built…) or cooking words (recipe, cooking, baking, resep, masak…; not the slang "let him cook") and no game words counts as learning. YouTube pages that never name the video (YouTube on TV, the home page,
   history, playlists) go to everything else, not scored.
 - The scoring follows `CLAUDE.md`: every criterion gets one of five levels on its own scale (entertainment and behavior Low, Fair,
   High, Warning, Danger; productivity Low, Fair, High, Great, Excellent), from time
