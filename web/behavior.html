@@ -20,11 +20,11 @@
         <button type="button" class="br-pickbtn" id="device" aria-haspopup="listbox" aria-expanded="false" aria-label="PC"><span class="dot" id="deviceDot"></span><span id="deviceName">…</span><i data-lucide="chevron-down"></i></button>
         <div class="menu br-picklist hidden" id="deviceList" role="listbox" aria-label="PC"></div>
       </div>
-      <div class="tabs br-range" id="range" role="group" aria-label="Period">
-        <button class="tab" data-days="1">24 hours</button>
-        <button class="tab active" data-days="7">7 days</button>
-        <button class="tab" data-days="30">30 days</button>
-      </div>
+      <nav class="tabs br-range" id="range" aria-label="Period">
+        <a class="tab" data-days="1" href="?days=1">24 hours</a>
+        <a class="tab active" data-days="7" href="?days=7" aria-current="page">7 days</a>
+        <a class="tab" data-days="30" href="?days=30">30 days</a>
+      </nav>
       <button type="button" class="br-checkin hidden" id="checkinBtn" aria-pressed="false"><i data-lucide="sunrise"></i><span>Morning check-in: off</span></button>
       <span class="muted small" id="status">loading…</span>
     </div>

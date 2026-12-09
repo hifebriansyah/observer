@@ -428,8 +428,21 @@ document.addEventListener('mousemove', (e) => {
 });
 
 // ---- data
-let days = 7;
+// The PC and the period are in the address (?device=…&days=1|7|30), so a link opens the same report.
+const PERIODS = [1, 7, 30];
+let days = PERIODS.includes(Number(new URLSearchParams(location.search).get('days'))) ? Number(new URLSearchParams(location.search).get('days')) : 7;
 let device = new URLSearchParams(location.search).get('device') || '';
+const reportUrl = (d) => `?${new URLSearchParams({ ...(device ? { device } : {}), days: String(d) })}`;
+/** The period links: each keeps the PC; the current one is marked. The address follows. */
+function syncPeriod() {
+  document.querySelectorAll('#range [data-days]').forEach((a) => {
+    const on = Number(a.dataset.days) === days;
+    a.href = reportUrl(Number(a.dataset.days));
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  history.replaceState(null, '', reportUrl(days));
+}
 
 /** Until the Worker with api/behavior is deployed, fall back to the dashboard's own data (the latest 30 stretches). */
 async function fromDevices() {
@@ -459,6 +472,7 @@ async function load() {
     if (data.me) ccShell.setMe(data.me.email);
     if (!res.ok && res.status !== 404) throw new Error(data.error || `HTTP ${res.status}`);
     device = data.device;
+    syncPeriod();
     showDevices(data.devices);
     note.classList.toggle('hidden', !data.fallback && !data.truncated);
     note.innerHTML = data.fallback
@@ -646,7 +660,7 @@ pickList.addEventListener('click', (e) => {
   pickBtn.focus();
   if (b.dataset.id === device) return;
   device = b.dataset.id;
-  history.replaceState(null, '', `?device=${encodeURIComponent(device)}`);
+  syncPeriod();
   load();
 });
 pickList.addEventListener('keydown', (e) => {
@@ -659,11 +673,14 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.br-pick')) c
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pickList.classList.contains('hidden')) { closePick(); pickBtn.focus(); } });
 document.getElementById('range').addEventListener('click', (e) => {
   const b = e.target.closest('[data-days]');
-  if (!b) return;
+  // A plain click switches in place; a click with a modifier key (new tab, new window) is left to the link.
+  if (!b || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
   days = Number(b.dataset.days);
-  document.querySelectorAll('#range .tab').forEach((t) => t.classList.toggle('active', t === b));
+  syncPeriod();
   load();
 });
 
 lucide.createIcons();
+syncPeriod();
 load();

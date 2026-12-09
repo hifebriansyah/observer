@@ -46,7 +46,8 @@ the first 8 matches, and typing narrows them. An offline card has a dashed borde
 
 **Am I brain rot?** (the brain icon in the rail) opens `/behavior` (locally http://localhost/for-fun/cc/behavior): a just-for-fun score of
 how rotted one PC's screen time is, from the same *Recent apps* stretches and *Recent media* tracks. Pick the PC and 24 hours,
-7 days or 30 days.
+7 days or 30 days; both are in the address (`/behavior?device=<id>&days=1|7|30`), and the three periods are links that keep the
+PC, so a report can be bookmarked, shared or opened in a new tab.
 
 - Every stretch goes into one of nine groups. Entertainment: short form (TikTok, Reels, YouTube Shorts), games (Roblox and other
   games), video (YouTube, Netflix, Twitch…), social scrolling (Facebook, X, Reddit, Instagram feed…). Productivity:
