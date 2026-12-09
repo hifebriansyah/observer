@@ -65,11 +65,27 @@ def main():
     need(api("POST", f"/accounts/{account}/d1/database/{db_id}/query", token, {"sql": schema}), "Applying db/schema.sql")
     print("Schema applied.")
     # Columns added after a table was first created (CREATE TABLE IF NOT EXISTS does not add them): add when missing.
-    for table, column, ddl in (("activity", "url", "ALTER TABLE activity ADD COLUMN url TEXT NOT NULL DEFAULT ''"),):
+    added = set()
+    for table, column, ddl in (("activity", "url", "ALTER TABLE activity ADD COLUMN url TEXT NOT NULL DEFAULT ''"),
+                               ("devices", "act_id", "ALTER TABLE devices ADD COLUMN act_id INTEGER"),
+                               ("devices", "act_seen", "ALTER TABLE devices ADD COLUMN act_seen INTEGER"),
+                               ("devices", "rbx_id", "ALTER TABLE devices ADD COLUMN rbx_id INTEGER"),
+                               ("devices", "rbx_seen", "ALTER TABLE devices ADD COLUMN rbx_seen INTEGER"),
+                               ("devices", "checkin", "ALTER TABLE devices ADD COLUMN checkin INTEGER NOT NULL DEFAULT 0")):
         cols = need(api("POST", f"/accounts/{account}/d1/database/{db_id}/query", token, {"sql": f"PRAGMA table_info({table})"}), f"Reading {table}")
         if column not in {c["name"] for c in cols[0]["results"]}:
             need(api("POST", f"/accounts/{account}/d1/database/{db_id}/query", token, {"sql": ddl}), f"Adding {table}.{column}")
             print(f"Added column {table}.{column}")
+            added.add(column)
+    if "act_id" in added:
+        # Existing PCs: the running stretch and session are their newest rows, so the next report continues them.
+        need(api("POST", f"/accounts/{account}/d1/database/{db_id}/query", token, {"sql": """UPDATE devices SET
+            act_id = (SELECT MAX(id) FROM activity WHERE device = devices.id),
+            act_seen = (SELECT last_seen FROM activity WHERE id = (SELECT MAX(id) FROM activity WHERE device = devices.id)),
+            rbx_id = (SELECT MAX(id) FROM roblox_history WHERE device = devices.id),
+            rbx_seen = (SELECT last_seen FROM roblox_history WHERE id = (SELECT MAX(id) FROM roblox_history WHERE device = devices.id))"""}),
+            "Pointing devices at their running stretch")
+        print("Set each device's running stretch and Roblox session")
     (CC / "db" / "d1.json").write_text(json.dumps({"database_id": db_id, "name": DB_NAME}, indent=2) + "\n", encoding="utf-8")
     print("Wrote cc/db/d1.json")
 

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Add device · Command Center</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Crimson+Pro:wght@600;700&family=Spline+Sans+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/lucide@1.88.0/dist/umd/lucide.min.js"></script>
+</head>
+<body data-page="add">
+<div class="shell">
+  <div class="page">
+    <main class="add">
+      <div class="pagehead"><h1>Add device</h1></div>
+      <div class="os-seg" id="os" role="radiogroup" aria-label="Platform">
+        <button type="button" class="os-chip" data-os="mac" role="radio" aria-checked="false"><i data-lucide="laptop"></i><span>Mac</span></button>
+        <button type="button" class="os-chip on" data-os="windows" role="radio" aria-checked="true"><i data-lucide="monitor"></i><span>Windows</span></button>
+        <button type="button" class="os-chip" data-os="android" role="radio" aria-checked="false"><i data-lucide="tablet-smartphone"></i><span>Android</span></button>
+        <button type="button" class="os-chip" data-os="iphone" role="radio" aria-checked="false"><i data-lucide="smartphone"></i><span>iPhone</span></button>
+        <button type="button" class="os-chip" data-os="linux" role="radio" aria-checked="false"><i data-lucide="square-terminal"></i><span>Linux</span></button>
+      </div>
+
+      <section class="add-card" aria-labelledby="pair-heading">
+        <header><h2 id="pair-heading">Pair with PowerShell</h2></header>
+
+        <div class="add-body" id="pair">
+          <ol class="steps">
+            <li><span class="step-n">Step 1</span><p>Open <b>PowerShell</b> on the Windows PC, signed in as the person who uses it (no admin needed).</p></li>
+            <li><span class="step-n">Step 2</span><p>Paste the command below and press <b>Enter</b>. It installs the agent to <span class="mono">%LOCALAPPDATA%\cc-agent</span>, starts it at every logon, and it reports every 10 seconds.</p></li>
+            <li><span class="step-n">Step 3</span><p>Go back to <a href="./">Devices</a>: the PC shows up on its first report, a few seconds after the command finishes.</p></li>
+          </ol>
+          <div class="cmdbox"><code id="cmd">…</code></div>
+        </div>
+
+        <div class="add-body hidden" id="soon">
+          <p class="soon"><i data-lucide="info"></i><span id="soonText"></span></p>
+        </div>
+
+        <footer class="add-foot" id="foot">
+          <span class="pill warn" id="timer">works once · making a code…</span>
+          <div class="add-acts">
+            <button type="button" class="btn ghost" id="newCode"><i data-lucide="refresh-cw"></i>New code</button>
+            <button type="button" class="btn" id="copy"><i data-lucide="copy"></i><span>Copy command</span></button>
+          </div>
+        </footer>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script src="shell.js"></script>
+<script src="add.js"></script>
+</body>
+</html>

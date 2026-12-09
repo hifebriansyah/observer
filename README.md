@@ -11,8 +11,9 @@ Open **https://cc.situs.id/**. It asks for the shared situs.id Google sign-in (a
 ## Look
 
 Warm light theme (cream cards, Crimson Pro headings, Commissioner text, Spline Sans Mono numbers, from Google Fonts), an icon
-rail on the left, the same on every page (Devices, Am I brain rot?, add device, who is signed in, sign out; a top bar with the same
-buttons on narrow screens; `web/shell.js` draws it, and Add on another page opens the dashboard with the add panel open), Lucide icons.
+rail on the left, the same on every page (Devices, Report, Add device, who is signed in, sign out; a top bar with the same
+buttons on narrow screens; `web/shell.js` draws it), Lucide icons. Every page has the same content width
+(`--page-max`, 1440px, and `--page-pad` in `web/style.css`), so the title and the cards line up when you switch pages.
 Each PC is one card with boxed sections: **Computer stats** and **Last hour**, **Media** and **Recent media**, **Focus**, **Open apps**,
 **Recent apps**, **Recent browser tabs** and **Recent Roblox games**, **Commands**, and one box with **System**, **Services** and **Sites**.
 The card header shows only the status dot, the name and the IP (lined up under the name); System lists the Windows series
@@ -47,29 +48,52 @@ how rotted one PC's screen time is, from the same *Recent apps* stretches and *R
 7 days or 30 days.
 
 - Every stretch goes into one of nine groups. Entertainment: short form (TikTok, Reels, YouTube Shorts), games (Roblox and other
-  games), non-productive video (YouTube, Netflix, Twitch…), social scrolling (Facebook, X, Reddit, Instagram feed…). Productivity:
-  working (work and study apps and sites), learning video, chat. Neutral, shown but never scored: music (Spotify, YouTube Music,
+  games), video (YouTube, Netflix, Twitch…), social scrolling (Facebook, X, Reddit, Instagram feed…). Productivity:
+  working (work and study apps and sites), learning (school platforms by site: Sekolah.mu, belajar.id, Google Classroom,
+  Ruangguru, Zenius, Quizizz…, and learning videos), socialize (chat apps). Neutral, shown but never scored: music (Spotify, YouTube Music,
   SoundCloud…, and YouTube music videos by title) and everything else. The rules are lists of sites and app names at
   the top of `web/behavior.js`; a title with brain rot words (skibidi, rizz, tung tung sahur…) counts as short form, and a video
   whose title has study words (tutorial, math, belajar, soal, rumus, UTBK…) or maker/tech/science words (ESP32, Arduino, DIY, robot,
-  science, how to, built…) and no game words is a learning video. YouTube pages that never name the video (YouTube on TV, the home page,
+  science, how to, built…) and no game words counts as learning. YouTube pages that never name the video (YouTube on TV, the home page,
   history, playlists) go to everything else, not scored.
-- The scoring follows `CLAUDE.md`: every criterion is rated Great, Normal, Caution, Warning or Danger on its own scale, from time
+- The scoring follows `CLAUDE.md`: every criterion gets one of five levels on its own scale (entertainment and behavior Low, Fair,
+  High, Warning, Danger; productivity Low, Fair, High, Great, Excellent), from time
   **a day** (the period's total divided by the days the data covers, at least 1), never from shares of screen time. Only three totals
-  give points: total entertainment (0 / +20 / +40 / +60 / +80), total productivity (rated Great, Good, Fair, Low or Idle, since it is a bonus: −20 / −10 / −5 / 0 / 0) and total behavior, the
-  average level of focus span, time after bedtime (23:00–05:00) and the longest entertainment streak (0 / +5 / +10 / +15 / +20).
-  Rot score = their sum, kept between 0 and 100, then a verdict from *Big brain* to *Fully brainrotted* with a tip or two.
+  give points: total entertainment (0 to +80), total productivity (rated Low, Fair, High, Great or Excellent, since it is a bonus: 0 under 30m a day,
+  then −5 at 30m up to −40 from 5h) and total behavior, the average level of focus span, time after bedtime (23:00–05:00) and
+  negative searches (0 to +20). Points are smooth, not steps: straight lines between the band edges, so 5h 12m of entertainment a
+  day is +72 and 2h of productivity is −18 (the marks are in `CLAUDE.md`).
+  Rot score = their sum, kept between 0 and 100, then a verdict from *Big brain* to *Fully brainrotted*.
   *How the score adds up* shows every row with its value, level and scale. Click a row (or press Enter on it) to open its history
   underneath: time per day, the top items, and every stretch newest first (20 at a time, "Show more" adds 20, up to the latest 150; the page scrolls, not a box) with its time, length and a link to the
-  page. Totals open all of their group, *After bedtime* the stretches that started 23:00–05:00, *Longest streak* the streak itself,
+  page. Totals open all of their group, *After bedtime* the stretches that started 23:00–05:00, *Longest streak* (under Not scored) the streak itself,
   and *Tab hopping* shows how much time falls in stretches of each length. Focus span is time-weighted: half the screen time was in
   stretches at least this long (a count median was mostly the agent's 10-second minimum).
 - Layout, top to bottom: the PC and period picker; a hero card with the score in a donut gauge, the verdict (with the five verdict
-  bands, the current one in bold), its one-liner, the time a day and the two biggest scored groups, and up to three tips; four stat
-  cards (focus span, entertainment a day, after bedtime, longest streak) each with its level; *Where the time went* (one stacked bar
+  bands, the current one in bold), its one-liner, the time a day and the two biggest scored groups; three stat
+  cards, one per scored group (Entertainment and Productivity as their average a day, Behavior as its average level), each
+  with its level and nothing else; the page title is followed by "Scored times are averages per day."; *Where the time went* (one stacked bar
   and a legend with time and share); *By hour of the day* and *By day* side by side on wide screens (hover for details, *Table*
-  for the numbers); the scorecard as a table; then four cards: Top things, Exhibit A (the rot titles), Roblox games and the
-  soundtrack (plays per artist), 8 items each.
+  for the numbers); *How the score adds up* (a header strip with the rot score, one box per group with its points on top and its
+  total last, the rot score in a footer strip); then four cards: Top things, Exhibit A (the rot titles), Roblox games and the
+  soundtrack (plays per artist), 8 items each, all as the same plain list with the time or plays on the right.
+- Searches: the words come from the results page's tab title, since the address is saved without its query (Google, YouTube,
+  Bing, DuckDuckGo, Tokopedia; a title that does not look like that site's results page is skipped, and so are Google's timer
+  pages). Searches with negative words (brain rot slang, adult words, swearing, gambling, self-harm) are the **Negative searches**
+  row under Behavior; searches with study, knowledge or school words and no game words are the **Positive searches** row under
+  Productivity, and each adds 30 seconds to total productivity; the rest are the **Searches** row under Not scored (the rules are in
+  `CLAUDE.md`). Click a row for its list, newest first (20 at a time): the time, the site, the words (a link that runs the same
+  search again, with the reason a negative one was flagged) and how long the results were open.
+- **Morning check-in** (agent `win-3.0`): the *Morning check-in: on/off* button next to the period turns it on or off for the PC on
+  screen (`POST /api/checkin-setting`, off by default). When it is on, the agent shows a full-screen window at login and at every
+  unlock until it is answered for the day (the day starts at 05:00): *Hello, <first name>!*, which achievements of yesterday
+  (Learned something new, Helped parents, Did a chore, Finished homework, Practised a skill: at least one), a mood from 1 to 5 and an
+  optional *How was school?* note. **Submit** needs a chip and a mood; **Skip** always works at once, is recorded, and the window
+  comes back at the next login or unlock. The window sits above everything on every monitor and ignores Alt+F4; ending it from Task
+  Manager counts as a skip. Answers wait on the PC (`checkin-queue.json`) until the server confirms them, so being offline loses
+  nothing and never keeps the PC closed. On the page it is the **Morning check-ins** row under Productivity (days answered out of
+  the period's days; each answered day adds 15 minutes to total productivity, skips cost nothing); click it for the answers and
+  skips, newest first.
 - Hours and days are in the browser's local time. It sees only what was in front while someone was logged in, so a video left playing counts,
   unless the PC is locked or Windows turned the screen off (agent `win-2.9`): that time is not activity at all.
 - The Worker only hands out the rows (`GET /api/behavior?device=&days=`, at most 30 days and 50,000 stretches); the sorting and scoring
@@ -89,7 +113,11 @@ checks it again before launching.
 
 ## Adding a PC
 
-1. On cc.situs.id click **Add device**. It shows a one-time command, e.g. `irm https://cc.situs.id/i/K7P2QXMA | iex` (always https: plain http is redirected and never carries the key).
+1. On cc.situs.id click **Add device** (the + in the rail): the **Add device** page (`/add`). Pick the platform in the capsule under the title (Windows is picked
+   already) and it makes a one-time command, e.g. `irm https://cc.situs.id/i/K7P2QXMA | iex` (always https: plain http is redirected
+   and never carries the key), with a countdown to when it expires, **Copy command** and **New code**. Mac, Android, iPhone and Linux
+   are listed but have no agent yet: picking one says so instead of showing a command (Linux inside WSL already shows on its Windows
+   PC's card). Opening the page makes a code each time; old `./?add` links go there too.
 2. On the PC, open PowerShell as the user who uses it and type that command.
 
 The code works once and expires after 10 minutes, so it is short enough to type and the agent key is never shown. The installer puts the
@@ -102,7 +130,11 @@ From `win-2.9` the agent sends nothing as in front while the PC is locked (the l
 (Windows reports the display state to a hidden window). The card's Focus then says *Locked* or *Screen off*, Roblox time pauses, and
 no activity is recorded, so neither counts as screen time on the brain rot page. Media keeps being recorded (music with the screen off is still music).
 A monitor switched off at its own button is not seen.
-In Task Manager it is a hidden `powershell.exe` (under a `conhost.exe`) whose command line contains `cc-agent.ps1`.
+In Task Manager it is a hidden `powershell.exe` (under a `conhost.exe`) whose command line contains `cc-agent.ps1`. While the morning
+check-in window is up there is a second one running `checkin.ps1` (WPF, built into Windows: no .exe; the fonts are Crimson Pro and
+Commissioner when installed, else Georgia and Segoe UI). The agent writes `checkin.ps1` next to itself at every start, and keeps
+`checkin-on.txt` (the setting, for when the server cannot be reached), `checkin-done.txt` (the day last answered) and
+`checkin-queue.json` there.
 
 ## Agent self-update
 
@@ -128,21 +160,32 @@ Self-update means whoever controls the Worker (your Cloudflare account and token
 |---|---|
 | `worker/cc.js` | The Worker: dashboard, API, agent sync, install codes. Routes are listed at the top. |
 | `worker/cc.jsonc` | Name, domain, D1 binding, owner emails, rate limit, files bundled as text modules. |
-| `web/` | Dashboard (`index.html`, `app.js`, `style.css`), bundled into the Worker. Refreshes every 5 seconds, not while the tab is hidden. Each refresh asks only for rows newer than the ones it holds (`/api/devices?cur=`, through the indexes), since D1's free plan allows 5 million row reads a day and a refresh that ranked whole tables used about 16,000 (the limit ran out on 8 Dec 2026: every API call and agent sync failed until midnight UTC). |
+| `web/` | Dashboard (`index.html`, `app.js`, `style.css`), bundled into the Worker. Refreshes every 5 seconds, not while the tab is hidden. Each refresh asks only for rows newer than the ones it holds (`/api/devices?cur=`, through the indexes), since D1's free plan allows 5 million row reads a day and a refresh that ranked whole tables used about 16,000 (the limit ran out on 8 Dec 2026: every API call and agent sync failed until midnight UTC). Writes are limited too (100,000 rows a day): a report that changes nothing but the time writes only the device row, which holds the running activity stretch and Roblox session (`act_id`/`act_seen`, `rbx_id`/`rbx_seen`); their own rows get their end time when they end. About 2.5 writes per report instead of 4, so 3 PCs on around the clock use about two thirds of the limit. |
 | `CLAUDE.md` | Rules for the brain rot page: what each criterion measures, its five-level scale, the points and their sources. |
 | `web/behavior.html`, `web/behavior.js` | The *Am I brain rot?* page (`/behavior`): classification rules, score and charts, all in the browser. Shares `style.css`. |
+| `web/add.html`, `web/add.js` | The *Add device* page (`/add`): platform picker, one-time install command (`POST /api/install-code`), countdown, copy. Shares `style.css`. |
 | `web/shell.js` | The sidebar and narrow-screen top bar, the same on every page. A page sets `<body data-page="…">` and loads it before its own script. |
 | `agents/cc-agent.ps1` | The Windows agent (PowerShell 5.1). Syncs every 10 seconds. Log: `%LOCALAPPDATA%\cc-agent\agent.log`. |
 | `agents/wsl-status.sh` | Run inside WSL by the agent: services and sites. |
-| `db/schema.sql` | D1 tables: devices, history, media_history, roblox_history, roblox_games, activity, commands, install_codes. `db/d1.json` has the database id. |
+| `db/schema.sql` | D1 tables: devices, history, media_history, roblox_history, roblox_games, activity, commands, install_codes, checkins. `db/d1.json` has the database id. |
 | `tools/setup_db.py` | Creates the D1 database "cc" and applies the schema (safe to rerun). |
-| `tools/dev_server.py` | Local dev of the dashboard on prod data: http://localhost/for-fun/cc/. |
+| `tools/dev_server.py` | Local dev of the dashboard on prod data: http://localhost/for-fun/cc/. With `CC_LOCAL_API=http://127.0.0.1:8789` its `/api` goes to `local_api.mjs` instead. |
+| `tools/backup_db.py` | Downloads the whole D1 database (Cloudflare's SQL export, which works even when the daily read limit has run out) to `backups/cc-d1-<date>-<time>.sql` and loads it into `backups/cc.sqlite`. `backups/` is private data: mode 0600 and ignored by git. Cloudflare also keeps its own restore points (Time Travel, 7 days on the free plan). |
+| `tools/local_api.mjs` | Read-only `/api/devices` and `/api/behavior` on `backups/cc.sqlite`, running the real `worker/cc.js` code on Node's SQLite (127.0.0.1:8789). For when D1 is unavailable: the pages show the copy, commands and changes answer 503, and the PCs keep reporting to cc.situs.id. |
 | `tools/deploy_worker.py` | Uploads the Worker, sets the secrets, attaches cc.situs.id, turns workers.dev off. `--dry-run` sends nothing. |
 
 Deploy (stdlib Python, no wrangler), from `for-fun/`:
 
 ```bash
 python3 cc/tools/setup_db.py && python3 cc/tools/deploy_worker.py
+```
+
+When D1's daily limits have run out, view a local copy instead (from `for-fun/`):
+
+```bash
+python3 cc/tools/backup_db.py
+node cc/tools/local_api.mjs &
+CC_LOCAL_API=http://127.0.0.1:8789 python3 cc/tools/dev_server.py
 ```
 
 It reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from `for-fun/.env`, `SITUS_SESSION_SECRET` from `auth/.env`, and makes
@@ -168,7 +211,7 @@ The dashboard uses relative paths (`app.js`, `style.css`, `api/`) so it works bo
 ## Uninstall the agent on a PC
 
 ```powershell
-Unregister-ScheduledTask -TaskName 'CC Agent' -Confirm:$false; Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*cc-agent.ps1*' } | % { Stop-Process -Id $_.ProcessId -Force }; Remove-Item -Recurse "$env:LOCALAPPDATA\cc-agent"
+Unregister-ScheduledTask -TaskName 'CC Agent' -Confirm:$false; Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*cc-agent*' } | % { Stop-Process -Id $_.ProcessId -Force }; Remove-Item -Recurse "$env:LOCALAPPDATA\cc-agent"
 ```
 
 Then remove the PC from the dashboard with the bin icon.

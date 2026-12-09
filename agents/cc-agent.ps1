@@ -4,7 +4,7 @@
 # runs them and sends the results back at once.
 # WSL services and /var/www sites are added only if WSL is installed.
 $ErrorActionPreference = 'Continue'
-$AgentVersion = 'win-2.9'
+$AgentVersion = 'win-3.0'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Cfg = Get-Content (Join-Path $Dir 'config.json') -Raw | ConvertFrom-Json
@@ -363,6 +363,312 @@ function Get-WslStatus {
   return $script:WslCache
 }
 
+# ---- morning check-in. When the owner turns it on for this PC (Report page), a full-screen window asks what was achieved
+# yesterday and how the day feels, at login and at every unlock until it is answered for the day. The day starts at 05:00, so 01:00
+# still belongs to yesterday. Skip lets the PC be used at once and the window comes back at the next login or unlock. The window
+# runs as its own process (checkin.ps1, written from the script below), so this loop keeps reporting while it is up; if that process
+# ends without an answer (ended from Task Manager), it counts as a skip. Answers and skips wait in checkin-queue.json until the
+# server confirms them, so they survive being offline and restarts.
+$CheckinWindow = @'
+# Morning check-in window (written next to the agent as checkin.ps1 and run by it in its own STA process).
+# Full screen, always in front, no close button: answer (at least one achievement and a mood) or Skip.
+# Writes the result as JSON to -Out; the agent queues it for the server. Alt+F4 does nothing; ending the process counts as a skip.
+param([string]$Day, [string]$Out)
+$ErrorActionPreference = 'Stop'
+trap { try { Add-Content -Path (Join-Path (Split-Path $Out) 'agent.log') -Value "$(Get-Date -Format s) check-in window error: $_" } catch {}; exit 1 }
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
+
+$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Morning check-in" WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="NoResize" WindowState="Maximized" Topmost="True"
+        ShowInTaskbar="False" Background="#F4E9D6" FontFamily="Commissioner, Segoe UI" Foreground="#201B11">
+  <Window.Resources>
+    <Style x:Key="Chip" TargetType="ToggleButton">
+      <Setter Property="Foreground" Value="#201B11"/>
+      <Setter Property="Background" Value="#FAF1E2"/>
+      <Setter Property="BorderBrush" Value="#CFC5B6"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,0,8,8"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                    CornerRadius="18" Padding="16,8">
+              <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F3E7D3"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#9A4525"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="#3D3831"/><Setter Property="BorderBrush" Value="#3D3831"/><Setter Property="Foreground" Value="#FAF1E2"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Mood" TargetType="RadioButton">
+      <Setter Property="GroupName" Value="mood"/>
+      <Setter Property="Foreground" Value="#201B11"/>
+      <Setter Property="Background" Value="#FAF1E2"/>
+      <Setter Property="BorderBrush" Value="#CFC5B6"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <StackPanel Margin="0,0,8,0">
+              <Border x:Name="b" Width="40" Height="40" CornerRadius="20" Background="{TemplateBinding Background}"
+                      BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontSize="11" FontWeight="SemiBold" Foreground="#5F584C" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F3E7D3"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#9A4525"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="#3D3831"/><Setter Property="BorderBrush" Value="#3D3831"/><Setter Property="Foreground" Value="#FAF1E2"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Icon" TargetType="Path">
+      <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+      <Setter Property="StrokeThickness" Value="1.75"/>
+      <Setter Property="StrokeStartLineCap" Value="Round"/>
+      <Setter Property="StrokeEndLineCap" Value="Round"/>
+      <Setter Property="StrokeLineJoin" Value="Round"/>
+    </Style>
+    <Style x:Key="Label" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,0,0,8"/>
+    </Style>
+  </Window.Resources>
+
+  <Grid>
+    <Border Width="640" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#FAF1E2" BorderBrush="#CFC5B6"
+            BorderThickness="1" CornerRadius="10">
+      <Grid>
+        <StackPanel x:Name="Form">
+          <Border BorderBrush="#CFC5B6" BorderThickness="0,0,0,1" Padding="32,24">
+            <StackPanel>
+              <TextBlock x:Name="Hello" Text="Hello!" FontFamily="Crimson Pro, Georgia" FontSize="28" FontWeight="Bold"/>
+              <TextBlock Text="Take a quick moment to check in before starting your day." FontSize="14" Foreground="#5F584C" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+          </Border>
+          <StackPanel Margin="32,32,32,8">
+            <TextBlock Style="{StaticResource Label}" Text="What did you achieve yesterday?"/>
+            <WrapPanel x:Name="Chips" Margin="0,0,0,16">
+              <ToggleButton Style="{StaticResource Chip}" x:Name="c_learned"><StackPanel Orientation="Horizontal">
+                <Viewbox Width="16" Height="16" Margin="0,0,8,0"><Canvas Width="24" Height="24"><Path Data="M 9.937 15.5 A 2 2 0 0 0 8.5 14.063 l -6.135 -1.582 a .5 .5 0 0 1 0 -.962 L 8.5 9.936 A 2 2 0 0 0 9.937 8.5 l 1.582 -6.135 a .5 .5 0 0 1 .963 0 L 14.063 8.5 A 2 2 0 0 0 15.5 9.937 l 6.135 1.581 a .5 .5 0 0 1 0 .964 L 15.5 14.063 a 2 2 0 0 0 -1.437 1.437 l -1.582 6.135 a .5 .5 0 0 1 -.963 0 z" Style="{StaticResource Icon}"/></Canvas></Viewbox>
+                <TextBlock Text="Learned something new" VerticalAlignment="Center"/></StackPanel></ToggleButton>
+              <ToggleButton Style="{StaticResource Chip}" x:Name="c_helped"><StackPanel Orientation="Horizontal">
+                <Viewbox Width="16" Height="16" Margin="0,0,8,0"><Canvas Width="24" Height="24"><Path Data="M 11 12 h 2 a 2 2 0 1 0 0 -4 h -3 c -.6 0 -1.1 .2 -1.4 .6 L 3 14 M 7 18 l 1.6 -1.4 c .3 -.4 .8 -.6 1.4 -.6 h 4 c 1.1 0 2.1 -.4 2.8 -1.2 l 4.6 -4.4 a 2 2 0 0 0 -2.75 -2.91 l -4.2 3.9 M 2 13 l 6 6" Style="{StaticResource Icon}"/></Canvas></Viewbox>
+                <TextBlock Text="Helped parents" VerticalAlignment="Center"/></StackPanel></ToggleButton>
+              <ToggleButton Style="{StaticResource Chip}" x:Name="c_chore"><StackPanel Orientation="Horizontal">
+                <Viewbox Width="16" Height="16" Margin="0,0,8,0"><Canvas Width="24" Height="24"><Path Data="M 20 6 9 17 l -5 -5" Style="{StaticResource Icon}"/></Canvas></Viewbox>
+                <TextBlock Text="Did a chore" VerticalAlignment="Center"/></StackPanel></ToggleButton>
+              <ToggleButton Style="{StaticResource Chip}" x:Name="c_homework"><StackPanel Orientation="Horizontal">
+                <Viewbox Width="16" Height="16" Margin="0,0,8,0"><Canvas Width="24" Height="24"><Path Data="M 12 7 v 14 M 3 18 a 1 1 0 0 1 -1 -1 V 4 a 1 1 0 0 1 1 -1 h 5 a 4 4 0 0 1 4 4 4 4 0 0 1 4 -4 h 5 a 1 1 0 0 1 1 1 v 13 a 1 1 0 0 1 -1 1 h -6 a 3 3 0 0 0 -3 3 3 3 0 0 0 -3 -3 z" Style="{StaticResource Icon}"/></Canvas></Viewbox>
+                <TextBlock Text="Finished homework" VerticalAlignment="Center"/></StackPanel></ToggleButton>
+              <ToggleButton Style="{StaticResource Chip}" x:Name="c_practised"><StackPanel Orientation="Horizontal">
+                <Viewbox Width="16" Height="16" Margin="0,0,8,0"><Canvas Width="24" Height="24"><Path Data="M 14.4 14.4 9.6 9.6 M 18.657 21.485 a 2 2 0 1 1 -2.829 -2.828 l -1.767 1.768 a 2 2 0 1 1 -2.829 -2.829 l 6.364 -6.364 a 2 2 0 1 1 2.829 2.829 l -1.768 1.767 a 2 2 0 1 1 2.828 2.829 z M 21.5 21.5 l -1.4 -1.4 M 3.9 3.9 2.5 2.5 M 6.404 12.768 a 2 2 0 1 1 -2.829 -2.829 l 1.768 -1.767 a 2 2 0 1 1 -2.828 -2.829 l 2.828 -2.828 a 2 2 0 1 1 2.829 2.828 l 1.767 -1.768 a 2 2 0 1 1 2.829 2.829 z" Style="{StaticResource Icon}"/></Canvas></Viewbox>
+                <TextBlock Text="Practised a skill" VerticalAlignment="Center"/></StackPanel></ToggleButton>
+            </WrapPanel>
+            <TextBlock Style="{StaticResource Label}" Text="How do you feel today?"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,24">
+              <RadioButton Style="{StaticResource Mood}" x:Name="m1" Content="1" Tag="sick"/>
+              <RadioButton Style="{StaticResource Mood}" x:Name="m2" Content="2" Tag="tired"/>
+              <RadioButton Style="{StaticResource Mood}" x:Name="m3" Content="3" Tag="okay"/>
+              <RadioButton Style="{StaticResource Mood}" x:Name="m4" Content="4" Tag="good"/>
+              <RadioButton Style="{StaticResource Mood}" x:Name="m5" Content="5" Tag="great"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Label}"><Run Text="How was school?"/><Run Text=" (optional)" Foreground="#5F584C" FontWeight="Normal"/></TextBlock>
+            <Grid>
+              <TextBox x:Name="School" Height="72" MaxLength="500" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                       Padding="12,10" FontSize="14" Background="#FAF1E2" BorderBrush="#CFC5B6" BorderThickness="1"/>
+              <TextBlock x:Name="Hint" Text="Something fun, tricky, or interesting from school&#x2026;" FontSize="14" Foreground="#989082"
+                         Margin="16,11,16,0" IsHitTestVisible="False"/>
+            </Grid>
+          </StackPanel>
+          <Border BorderBrush="#CFC5B6" BorderThickness="0,1,0,0" Padding="32,20" Margin="0,24,0,0">
+            <DockPanel LastChildFill="False">
+              <Button x:Name="Skip" DockPanel.Dock="Left" Content="Skip" Cursor="Hand" FontSize="12" FontWeight="SemiBold" Foreground="#5F584C"
+                      Background="Transparent" BorderThickness="0" Padding="4" VerticalAlignment="Center">
+                <Button.Template>
+                  <ControlTemplate TargetType="Button">
+                    <ContentPresenter Margin="{TemplateBinding Padding}"/>
+                  </ControlTemplate>
+                </Button.Template>
+              </Button>
+              <Button x:Name="Submit" DockPanel.Dock="Right" IsEnabled="False" Cursor="Hand" Height="44">
+                <Button.Template>
+                  <ControlTemplate TargetType="Button">
+                    <Border x:Name="b" Background="#3D3831" CornerRadius="22" Padding="24,0">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Submit" Foreground="#FAF1E2" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Viewbox Width="16" Height="16" Margin="8,0,0,0">
+                          <Canvas Width="24" Height="24">
+                            <Path Data="M 5 12 h 14 M 12 5 l 7 7 -7 7" Stroke="#FAF1E2" StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                          </Canvas>
+                        </Viewbox>
+                      </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#4B463F"/></Trigger>
+                      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.4"/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Button.Template>
+              </Button>
+              <TextBlock x:Name="Need" DockPanel.Dock="Right" Text="Pick at least one and a mood" FontSize="12" Foreground="#5F584C"
+                         VerticalAlignment="Center" Margin="0,0,16,0"/>
+            </DockPanel>
+          </Border>
+        </StackPanel>
+
+        <StackPanel x:Name="Done" Visibility="Collapsed" Margin="32,64" HorizontalAlignment="Center">
+          <Border Width="56" Height="56" CornerRadius="28" Background="#9CF6B2" HorizontalAlignment="Center">
+            <Viewbox Width="28" Height="28">
+              <Canvas Width="24" Height="24">
+                <Path Data="M 20 6 9 17 l -5 -5" Stroke="#036D37" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+              </Canvas>
+            </Viewbox>
+          </Border>
+          <TextBlock Text="Nice work! Have a good day." FontFamily="Crimson Pro, Georgia" FontSize="28" FontWeight="Bold" Margin="0,16,0,0" HorizontalAlignment="Center"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
+"@
+
+
+$w = [Windows.Markup.XamlReader]::Parse($xaml)
+$get = { param($n) $w.FindName($n) }
+# "Hello, <first name>!" from the Windows account's full name, else its user name.
+$name = ''
+try { $name = "$(([adsi]"WinNT://$env:USERDOMAIN/$env:USERNAME,user").FullName)".Trim() } catch {}
+if (-not $name) { $name = "$env:USERNAME" }
+$name = ($name -split '\s+')[0]
+if ($name) { (& $get 'Hello').Text = "Hello, $name!" }
+$chipKeys = 'learned', 'helped', 'chore', 'homework', 'practised'
+$chips = @{}; foreach ($k in $chipKeys) { $chips[$k] = & $get "c_$k" }
+$moods = 1..5 | ForEach-Object { & $get "m$_" }
+$submit = & $get 'Submit'; $need = & $get 'Need'; $school = & $get 'School'; $hint = & $get 'Hint'
+
+$script:Allowed = $false
+function Save-Result($obj) {
+  $obj.day = $Day
+  $obj.ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  [IO.File]::WriteAllText($Out, ($obj | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+}
+$update = {
+  $ok = @($chipKeys | Where-Object { $chips[$_].IsChecked }).Count -gt 0 -and @($moods | Where-Object { $_.IsChecked }).Count -gt 0
+  $submit.IsEnabled = $ok
+  $need.Visibility = if ($ok) { 'Collapsed' } else { 'Visible' }
+}
+foreach ($c in $chips.Values) { $c.Add_Checked($update); $c.Add_Unchecked($update) }
+foreach ($m in $moods) { $m.Add_Checked($update) }
+$school.Add_TextChanged({ $hint.Visibility = if ($school.Text) { 'Collapsed' } else { 'Visible' } })
+
+(& $get 'Skip').Add_Click({
+  Save-Result @{ status = 'skipped' }
+  $script:Allowed = $true; $w.Close()
+})
+$submit.Add_Click({
+  $mood = 0; for ($i = 0; $i -lt 5; $i++) { if ($moods[$i].IsChecked) { $mood = $i + 1 } }
+  Save-Result @{ status = 'done'; chips = @($chipKeys | Where-Object { $chips[$_].IsChecked }); mood = $mood; school = $school.Text.Trim() }
+  (& $get 'Form').Visibility = 'Collapsed'; (& $get 'Done').Visibility = 'Visible'
+  $script:Timer = New-Object Windows.Threading.DispatcherTimer
+  $script:Timer.Interval = [TimeSpan]::FromSeconds(1.5)
+  $script:Timer.Add_Tick({ $script:Timer.Stop(); $script:Allowed = $true; $w.Close() })
+  $script:Timer.Start()
+})
+
+# No closing except by Skip or Submit (Alt+F4 included); stay in front when something else takes the focus.
+$w.Add_Closing({ param($s, $e) if (-not $script:Allowed) { $e.Cancel = $true } })
+$w.Add_Deactivated({ if (-not $script:Allowed) { [void]$w.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{ $w.Topmost = $true; [void]$w.Activate() }) } })
+$w.Add_ContentRendered({ [void]$w.Activate(); [void]$chips['learned'].Focus() })
+
+# Other monitors: plain covers in the same color, closed with the window.
+$covers = @()
+foreach ($s in [Windows.Forms.Screen]::AllScreens) {
+  if ($s.Primary) { continue }
+  $f = New-Object Windows.Forms.Form
+  $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.Bounds = $s.Bounds; $f.TopMost = $true; $f.ShowInTaskbar = $false
+  $f.BackColor = [Drawing.Color]::FromArgb(0xF4, 0xE9, 0xD6)
+  $f.Show(); $covers += $f
+}
+[void]$w.ShowDialog()
+foreach ($f in $covers) { $f.Close() }
+'@
+$CheckinFile = Join-Path $Dir 'checkin.ps1'
+$CheckinOnFile = Join-Path $Dir 'checkin-on.txt'      # the owner's setting, kept for when the server cannot be reached
+$CheckinDoneFile = Join-Path $Dir 'checkin-done.txt'  # the day the check-in was last answered
+$CheckinQueueFile = Join-Path $Dir 'checkin-queue.json'
+$CheckinResultFile = Join-Path $Dir 'checkin-result.json'
+try { [IO.File]::WriteAllText($CheckinFile, $CheckinWindow, (New-Object Text.UTF8Encoding $true)) } catch { Write-Log "check-in window: $_" }
+$script:CheckinOn = (Test-Path $CheckinOnFile) -and ("$(Get-Content $CheckinOnFile -Raw -ErrorAction SilentlyContinue)".Trim() -eq '1')
+# A login asks; a restart after a self-update does not (the old agent sets CC_AGENT_RESTART for the new one).
+$script:CheckinWanted = -not $env:CC_AGENT_RESTART
+$script:CheckinProc = $null
+$script:PrevScreen = $null; $script:ScreenNow = $null
+$script:CheckinQueue = @()
+# (ConvertFrom-Json in PowerShell 5 hands a JSON array over as one object: the ForEach-Object unrolls it.)
+try { if (Test-Path $CheckinQueueFile) { $script:CheckinQueue = @(Get-Content $CheckinQueueFile -Raw | ConvertFrom-Json | ForEach-Object { $_ }) } } catch { Write-Log "check-in queue: $_" }
+
+function Get-CheckinDay { (Get-Date).AddHours(-5).ToString('yyyy-MM-dd') }
+function Save-CheckinQueue {
+  try { [IO.File]::WriteAllText($CheckinQueueFile, (ConvertTo-Json @($script:CheckinQueue) -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false)) } catch { Write-Log "check-in queue: $_" }
+}
+function Set-CheckinOn($on) {
+  if ([bool]$on -eq $script:CheckinOn) { return }
+  $script:CheckinOn = [bool]$on
+  try { Set-Content -Path $CheckinOnFile -Value $(if ($on) { '1' } else { '0' }) } catch {}
+  Write-Log "check-in $(if ($on) { 'on' } else { 'off' })"
+}
+# Called once per loop: notice unlocks, collect a finished window, and open the window when it is due.
+function Step-Checkin {
+  if ($script:PrevScreen -eq 'locked' -and -not $script:ScreenNow) { $script:CheckinWanted = $true }
+  $script:PrevScreen = $script:ScreenNow
+  $p = $script:CheckinProc
+  if ($p) {
+    if (-not $p.HasExited) { return }
+    $script:CheckinProc = $null
+    $r = $null
+    try { if (Test-Path $CheckinResultFile) { $r = Get-Content $CheckinResultFile -Raw -Encoding UTF8 | ConvertFrom-Json } } catch { Write-Log "check-in result: $_" }
+    Remove-Item $CheckinResultFile -Force -ErrorAction SilentlyContinue
+    if (-not $r) { $r = [pscustomobject]@{ day = $script:CheckinDay; ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); status = 'skipped' } }
+    if ($r.status -eq 'done') { Set-Content -Path $CheckinDoneFile -Value $r.day -ErrorAction SilentlyContinue }
+    $script:CheckinQueue = @(@($script:CheckinQueue) + @($r) | Select-Object -Last 50)
+    Save-CheckinQueue
+    Write-Log "check-in $($r.day): $($r.status)"
+    return
+  }
+  if (-not ($script:CheckinOn -and $script:CheckinWanted) -or $script:ScreenNow) { return }
+  $day = Get-CheckinDay
+  if ("$(Get-Content $CheckinDoneFile -Raw -ErrorAction SilentlyContinue)".Trim() -eq $day) { $script:CheckinWanted = $false; return }
+  $script:CheckinWanted = $false
+  $script:CheckinDay = $day
+  Remove-Item $CheckinResultFile -Force -ErrorAction SilentlyContinue
+  try {
+    $script:CheckinProc = Start-Process -PassThru -WindowStyle Hidden -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+      -ArgumentList @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', "`"$CheckinFile`"", '-Day', $day, '-Out', "`"$CheckinResultFile`"")
+    Write-Log "check-in window opened for $day"
+  } catch { Write-Log "check-in window: $_" }
+}
+
 # ---- self-update. The sync reply carries the newest agent version; when it differs, download the script from the configured
 # https server, check that it parses and carries that version, keep the old file as cc-agent.ps1.bak, and run the new one.
 # If the new agent dies within a minute, put the old file back and remember the bad version (update-failed.txt) so it is not tried again.
@@ -409,6 +715,7 @@ function New-Report {
   $r.apps = @(Get-OpenApps)
   $g = @(Get-Gpus); if ($g.Count) { $r.gpus = $g }
   $scr = Get-ScreenState
+  $script:ScreenNow = $scr
   if ($scr) { $r.screen = $scr } else { $f = Get-Focus; if ($f) { $r.focus = $f } }
   $m = Get-Media; if ($m) { $r.media = $m }
   $rb = Get-Roblox; if ($rb -and -not $scr) { $r.roblox = $rb }   # still read, so the log position keeps up
@@ -427,6 +734,8 @@ while ($true) {
     # Up to 5 rounds back to back while commands keep coming; otherwise one sync per interval.
     for ($round = 0; $round -lt 5; $round++) {
       $msg = @{ id = $Cfg.id; results = @($script:Results) }
+      $sentCheckins = @($script:CheckinQueue)
+      if ($sentCheckins.Count) { $msg.checkins = $sentCheckins }
       try { $msg.report = New-Report } catch { Write-Log "report error: $_" }
       if (((Get-Date) - $script:StartAt).TotalMinutes -ge 10) {
         try { $msg.start_apps = @(Get-StartMenuApps); $script:StartAt = Get-Date } catch { Write-Log "start apps: $_" }
@@ -434,6 +743,11 @@ while ($true) {
       $res = Send-Sync $msg
       if (-not $res) { if ($msg.start_apps) { $script:StartAt = [datetime]::MinValue }; break }
       $script:Results = @()
+      if ($null -ne $res.checkin) { Set-CheckinOn ($res.checkin -eq $true) }
+      if ($sentCheckins.Count -and $res.checkins_ok -eq $true) {
+        $script:CheckinQueue = @($script:CheckinQueue | Select-Object -Skip $sentCheckins.Count)
+        Save-CheckinQueue
+      }
       if ($res.agent -and "$($res.agent)" -ne $AgentVersion -and (Update-Agent $res.agent)) { $script:Restart = $true; break }
       if ($res.interval -ge 5) { $interval = [int]$res.interval }
       $cmds = @($res.commands | Where-Object { $_ })
@@ -446,9 +760,11 @@ while ($true) {
       Start-Sleep -Milliseconds 500   # let the app list settle before the next report
     }
   } catch { Write-Log "loop error: $_" }
+  try { Step-Checkin } catch { Write-Log "check-in: $_" }
   if ($script:Restart) {
     # Run the new script as a child and wait, so this process (and the scheduled task around it) stays alive.
     $psExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $env:CC_AGENT_RESTART = '1'
     $t0 = Get-Date
     & $psExe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath
     $code = $LASTEXITCODE

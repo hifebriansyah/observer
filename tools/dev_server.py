@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Local dev for the dashboard, on live data from prod. Stdlib only, no Node, no wrangler.
     python3 cc/tools/dev_server.py            then open http://localhost/for-fun/cc/ (Apache, see .htaccess) or http://localhost:8788/
-Serves web/ (index.html, app.js, style.css, behavior.html, behavior.js, shell.js) straight from disk (edit, reload, see it) and passes /api/* to
+Serves web/ (index.html, app.js, style.css, behavior.html, behavior.js, add.html, add.js, shell.js) straight from disk (edit, reload, see it) and passes /api/* to
 https://cc.situs.id, so the devices, commands and install codes are the real ones: a command sent here really runs on that PC.
 It signs you in to prod with a one-hour situs.id session it makes itself from SITUS_SESSION_SECRET (auth/.env), for the
 first address in OWNER_EMAILS. That session is as strong as your Google sign-in, so the server listens on 127.0.0.1 only.
 Worker changes (worker/cc.js) are not tried here: they run only after  python3 cc/tools/deploy_worker.py .
+With CC_LOCAL_API=http://127.0.0.1:8789 the /api/* calls go to tools/local_api.mjs instead: a read-only local copy of the
+database (for when D1's daily limits have run out). Commands and changes are refused there.
 """
 import base64
 import hashlib
@@ -22,12 +24,15 @@ from pathlib import Path
 CC = Path(__file__).resolve().parent.parent
 PROD = "https://cc.situs.id"
 PORT = int(os.environ.get("CC_DEV_PORT", "8788"))
+LOCAL_API = os.environ.get("CC_LOCAL_API", "").rstrip("/")   # e.g. http://127.0.0.1:8789 (tools/local_api.mjs)
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/index.html": ("index.html", "text/html; charset=utf-8"),  # Apache asks for this one (DirectoryIndex)
          "/app.js": ("app.js", "text/javascript; charset=utf-8"),
          "/style.css": ("style.css", "text/css; charset=utf-8"),
          "/behavior": ("behavior.html", "text/html; charset=utf-8"),
          "/behavior.js": ("behavior.js", "text/javascript; charset=utf-8"),
+         "/add": ("add.html", "text/html; charset=utf-8"),
+         "/add.js": ("add.js", "text/javascript; charset=utf-8"),
          "/shell.js": ("shell.js", "text/javascript; charset=utf-8")}
 
 
@@ -94,7 +99,9 @@ class Handler(BaseHTTPRequestHandler):
             if not str(self.headers.get("Content-Type")).startswith("application/json"):
                 return self.reply(403, "application/json", b'{"error":"bad content type"}')
             headers.update({"Content-Type": "application/json", "Origin": PROD})
-        req = urllib.request.Request(PROD + self.path, data=body, method=self.command, headers=headers)
+        if LOCAL_API:
+            headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        req = urllib.request.Request((LOCAL_API or PROD) + self.path, data=body, method=self.command, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=30) as res:
                 status, ctype, data = res.status, res.headers.get("Content-Type", "application/json"), res.read()
@@ -123,7 +130,7 @@ def main():
         sys.exit("SITUS_SESSION_SECRET is missing (auth/.env)")
     Handler.session = Session(secret, owner_email())
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"cc dev: http://localhost:{PORT}/  (web/ from disk, /api from {PROD}, signed in as {Handler.session.email})")
+    print(f"cc dev: http://localhost:{PORT}/  (web/ from disk, /api from {LOCAL_API + ' (local copy)' if LOCAL_API else PROD}, signed in as {Handler.session.email})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

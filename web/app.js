@@ -396,36 +396,8 @@ grid.addEventListener('mousemove', (e) => {
 });
 grid.addEventListener('mouseleave', hideHover);
 
-async function newCode() {
-  document.getElementById('cmd').textContent = '…';
-  const res = await fetch(`${API}/install-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  const out = await res.json();
-  if (!res.ok) { document.getElementById('cmd').textContent = out.error || 'failed'; return; }
-  document.getElementById('cmd').textContent = out.command;
-  const until = new Date(out.expires * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  document.getElementById('cmdNote').textContent = `Valid until ${until}, once. Installs to %LOCALAPPDATA%\\cc-agent and starts at logon.`;
-}
-
-document.querySelectorAll('.add-toggle').forEach((b) => b.addEventListener('click', () => {
-  const p = document.getElementById('addPanel');
-  p.classList.toggle('hidden');
-  if (!p.classList.contains('hidden')) newCode();
-}));
-document.getElementById('newCodeBtn').addEventListener('click', newCode);
-// The Add button on other pages links here with ?add: open the panel, then drop ?add from the address.
-if (new URLSearchParams(location.search).has('add')) {
-  document.getElementById('addPanel').classList.remove('hidden');
-  newCode();
-  history.replaceState(null, '', location.pathname);
-}
-document.getElementById('copyBtn').addEventListener('click', (e) => {
-  navigator.clipboard.writeText(document.getElementById('cmd').textContent);
-  const b = e.currentTarget;
-  const was = b.innerHTML;
-  b.innerHTML = `${icon('check')}Copied`;
-  lucide.createIcons();
-  setTimeout(() => { b.innerHTML = was; lucide.createIcons(); }, 1500);
-});
+// Old links to the dashboard's add panel (./?add) go to the add page.
+if (new URLSearchParams(location.search).has('add')) location.replace('add');
 
 lucide.createIcons();
 refresh();

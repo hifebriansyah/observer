@@ -14,6 +14,8 @@
     "style.css.txt": "web/style.css",
     "behavior.html": "web/behavior.html",
     "behavior.js.txt": "web/behavior.js",
+    "add.html": "web/add.html",
+    "add.js.txt": "web/add.js",
     "shell.js.txt": "web/shell.js",
     "cc-agent.ps1.txt": "agents/cc-agent.ps1",
     "wsl-status.sh.txt": "agents/wsl-status.sh"

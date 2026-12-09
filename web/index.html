@@ -14,18 +14,9 @@
 <body data-page="devices">
 <div class="shell">
   <div class="page">
-    <section class="addbar hidden" id="addPanel">
-      <div>
-        <h2><i data-lucide="square-terminal"></i>Add a Windows PC <span class="pill warn">works once, expires in 10 minutes</span></h2>
-        <p class="muted small">On the PC, open PowerShell as the user who uses it and type this. The PC registers itself on its first report.</p>
-        <div class="cmd"><code id="cmd">…</code><button class="btn ghost" id="copyBtn"><i data-lucide="copy"></i>Copy</button><button class="btn ghost" id="newCodeBtn"><i data-lucide="refresh-cw"></i>New code</button></div>
-        <p class="muted small" id="cmdNote"></p>
-      </div>
-    </section>
-
     <div class="pagehead"><h1>Devices</h1><span class="summary" id="summary">loading…</span></div>
     <main id="grid" class="grid"></main>
-    <p class="empty hidden" id="empty">No devices yet. Click <b>Add device</b> to install the first agent.</p>
+    <p class="empty hidden" id="empty">No devices yet. <a href="add">Add a device</a> to install the first agent.</p>
   </div>
 </div>
 

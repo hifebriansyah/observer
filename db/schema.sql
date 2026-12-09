@@ -1,6 +1,6 @@
 -- D1 database "cc" for the command center Worker. Applied by: python3 cc/tools/setup_db.py (safe to run again).
 
--- One row per registered PC: its latest report and its Start menu apps.
+-- One row per registered PC: its latest report, its Start menu apps and the running activity stretch and Roblox session.
 CREATE TABLE IF NOT EXISTS devices (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -9,7 +9,12 @@ CREATE TABLE IF NOT EXISTS devices (
   remote_ip TEXT,
   report TEXT,
   start_apps TEXT,
-  hist_at INTEGER NOT NULL DEFAULT 0
+  hist_at INTEGER NOT NULL DEFAULT 0,  -- no longer used (the newest history row is the clock)
+  act_id INTEGER,    -- the running activity stretch (its newest row) and when it was last seen: the stretch's own row gets
+  act_seen INTEGER,  -- its last_seen only when it ends, so a report that changes nothing writes this row alone
+  rbx_id INTEGER,    -- the same for the running Roblox session
+  rbx_seen INTEGER,
+  checkin INTEGER NOT NULL DEFAULT 0  -- 1: the agent asks the morning check-in on this PC (set on the Report page)
 );
 
 -- CPU %, memory %, CPU and GPU temperature, one row a minute per device, kept 24 hours.
@@ -88,3 +93,18 @@ CREATE TABLE IF NOT EXISTS activity (
   last_seen INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS activity_device ON activity(device, id);
+
+-- Morning check-ins from the agent's window: one row per answer or skip. day is the PC's own day, which starts at 05:00
+-- (so 01:00 still belongs to the day before). status 'done' (chips, mood 1-5, optional school note) or 'skipped'.
+-- The agent resends until the server has it, so the same (device, ts) is stored once. Kept forever.
+CREATE TABLE IF NOT EXISTS checkins (
+  device TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  chips TEXT NOT NULL DEFAULT '',
+  mood INTEGER,
+  school TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (device, ts)
+);
+CREATE INDEX IF NOT EXISTS checkins_device_day ON checkins(device, day);

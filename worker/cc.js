@@ -4,15 +4,17 @@
 //   GET  /                       dashboard            owner (situs.id Google sign-in + OWNER_EMAILS); else to the sign-in page
 //   GET  /app.js, /style.css, /shell.js   dashboard files (shell.js: the sidebar on every page)   owner
 //   GET  /behavior               "Am I brain rot?" page (behavior.js scores one PC's activity in the browser)   owner
+//   GET  /add, /add.js           Add device page: pick a platform, get a one-time install command   owner
 //   GET  /api/devices            all devices          owner
 //   GET  /api/behavior?device=&days=   one PC's activity and tracks over the last 1-30 days (default: latest PC, 7)   owner
 //   POST /api/command            {device, action, arg}            owner; queue close | kill | open | media
 //   POST /api/rename             {id, name}                       owner
 //   POST /api/delete             {id}                             owner
-//   POST /api/install-code       -> {code, expires}               owner; one-time code for /i/<code>
+//   POST /api/install-code       -> {code, expires, command, me}  owner; one-time code for /i/<code>
+//   POST /api/checkin-setting    {device, on}                     owner; turn the morning check-in window on that PC on or off
 //   GET  /i/<code>               installer with the agent key     anyone with a valid unused code (10 minutes, once)
 //   GET  /agent/cc-agent.ps1, /agent/wsl-status.sh                public (no secrets in them)
-//   POST /api/sync               agent: report + results in, commands out          Authorization: Bearer AGENT_KEY
+//   POST /api/sync               agent: report + results + check-ins in, commands + check-in setting out   Authorization: Bearer AGENT_KEY
 //
 // Owner POSTs must come from https://cc.situs.id with a JSON body, so another site cannot send commands in the owner's name.
 // Commands are fixed actions only; "open" accepts only an app id from that PC's own Start menu list.
@@ -20,6 +22,8 @@ import PAGE from "./index.html";
 import APP_JS from "./app.js.txt";
 import BEHAVIOR_PAGE from "./behavior.html";
 import BEHAVIOR_JS from "./behavior.js.txt";
+import ADD_PAGE from "./add.html";
+import ADD_JS from "./add.js.txt";
 import SHELL_JS from "./shell.js.txt";
 import STYLE from "./style.css.txt";
 import AGENT from "./cc-agent.ps1.txt";
@@ -42,6 +46,9 @@ const BEHAVIOR_MAX_ROWS = 50000; // activity stretches it receives at most
 const COMMAND_TIMEOUT = 120;
 const CODE_SECONDS = 600;
 const MAX_BODY = 262144;
+// The morning check-in's achievement chips (the agent's window and the Report page use the same keys).
+const CHECKIN_CHIPS = ["learned", "helped", "chore", "homework", "practised"];
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MEDIA = { playpause: "Play/pause", next: "Next track", previous: "Previous track" };
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const PROC_RE = /^[A-Za-z0-9 ._()+-]{1,100}$/;
@@ -121,7 +128,7 @@ export default {
 
       // ---- owner
       const who = await whoIs(request, env);
-      const page = { "/": PAGE, "/behavior": BEHAVIOR_PAGE }[path];
+      const page = { "/": PAGE, "/behavior": BEHAVIOR_PAGE, "/add": ADD_PAGE }[path];
       if (page && method === "GET") {
         if (!who.user) return Response.redirect(path === "/" ? LOGIN : `https://auth.situs.id/login?return=${encodeURIComponent(ORIGIN + path)}`, 302);
         if (!who.owner) return text(forbiddenPage(who.user.email), "text/html; charset=utf-8", 403, { "Content-Security-Policy": CSP });
@@ -132,6 +139,7 @@ export default {
         if (path === "/app.js") return text(APP_JS, "text/javascript; charset=utf-8");
         if (path === "/style.css") return text(STYLE, "text/css; charset=utf-8");
         if (path === "/behavior.js") return text(BEHAVIOR_JS, "text/javascript; charset=utf-8");
+        if (path === "/add.js") return text(ADD_JS, "text/javascript; charset=utf-8");
         if (path === "/shell.js") return text(SHELL_JS, "text/javascript; charset=utf-8");
         if (path === "/api/devices") return await devices(env, url, who.user);
         if (path === "/api/behavior") return await behavior(env, url, who.user);
@@ -146,6 +154,7 @@ export default {
         if (path === "/api/rename") return await rename(env, body);
         if (path === "/api/delete") return await remove(env, body);
         if (path === "/api/install-code") return await newInstallCode(env, who.user);
+        if (path === "/api/checkin-setting") return await checkinSetting(env, body);
       }
       return json({ error: "not found" }, 404);
     } catch (e) {
@@ -186,6 +195,18 @@ async function sync(request, env, ctx) {
       .bind(r.ok ? "done" : "failed", String(r.message ?? "").slice(0, 300), t, Number(r.id), id));
   }
 
+  // Morning check-ins the agent has not had confirmed yet (answers and skips, oldest first). Sent again until a sync succeeds,
+  // so the same (device, ts) is ignored the second time. Its own clock: only plausible times are kept.
+  for (const c of (Array.isArray(body.checkins) ? body.checkins : []).slice(0, 50)) {
+    const ts = Number(c?.ts), day = String(c?.day ?? ""), status = c?.status === "done" ? "done" : c?.status === "skipped" ? "skipped" : "";
+    if (!status || !DAY_RE.test(day) || !Number.isInteger(ts) || ts < t - 30 * 86400 || ts > t + 3600) continue;
+    const chips = status === "done" ? (Array.isArray(c.chips) ? c.chips : []).map(String).filter((k) => CHECKIN_CHIPS.includes(k)) : [];
+    const mood = status === "done" && Number.isInteger(Number(c.mood)) && c.mood >= 1 && c.mood <= 5 ? Number(c.mood) : null;
+    const school = status === "done" ? String(c.school ?? "").trim().slice(0, 500) : "";
+    stmts.push(db.prepare("INSERT OR IGNORE INTO checkins (device, day, ts, status, chips, mood, school) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, day, ts, status, [...new Set(chips)].join(","), mood, school));
+  }
+
   const report = body.report && typeof body.report === "object" ? body.report : null;
   if (report) {
     const name = String(report.name || report.hostname || id).trim().slice(0, 64) || id;
@@ -193,17 +214,16 @@ async function sync(request, env, ctx) {
       ? JSON.stringify(body.start_apps.filter((a) => a && typeof a.id === "string" && typeof a.name === "string").slice(0, 2000)
           .map((a) => ({ id: a.id.slice(0, 300), name: a.name.slice(0, 200) })))
       : null;
-    stmts.push(db.prepare(`INSERT INTO devices (id, name, first_seen, last_seen, remote_ip, report, start_apps)
-        VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)
-        ON CONFLICT(id) DO UPDATE SET last_seen = ?3, remote_ip = ?4, report = ?5, start_apps = COALESCE(?6, start_apps)`)
-      .bind(id, name, t, ip, JSON.stringify(report), startApps));
-    // One history row a minute.
+    // Writes are what the free plan counts (100,000 rows a day), so a report that changes nothing but "still the same thing in front"
+    // writes only the device row: the running activity stretch and Roblox session keep their latest time there (act_seen, rbx_seen),
+    // and their own row gets its last_seen once, when the stretch ends. Readers take the time of the running one from the device row.
+    // The statements below read the device row as it was before this report, so the device upsert comes last.
+    // One history row a minute (the newest history row is the clock, through the (device, ts) index).
     const memPct = report.mem?.total > 0 ? Math.round(1000 * report.mem.used / report.mem.total) / 10 : null;
     const gpuTemps = (Array.isArray(report.gpus) ? report.gpus : []).map((g) => g?.temp).filter((v) => typeof v === "number");
     stmts.push(db.prepare(`INSERT INTO history (device, ts, cpu, mem, temp, gpu_temp)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT hist_at FROM devices WHERE id = ?1) <= ?2 - ?7`)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (SELECT 1 FROM history WHERE device = ?1 AND ts > ?2 - ?7)`)
       .bind(id, t, num(report.cpu), memPct, mainTemp(report), gpuTemps.length ? Math.max(...gpuTemps) : null, HISTORY_EVERY - 5));
-    stmts.push(db.prepare("UPDATE devices SET hist_at = ?2 WHERE id = ?1 AND hist_at <= ?2 - ?3").bind(id, t, HISTORY_EVERY - 5));
     // Media history: a row when a different track starts playing (same title, artist and app as the last row is skipped).
     const m = report.media;
     if (m && m.playing === true && typeof m.title === "string" && m.title.trim()) {
@@ -214,28 +234,43 @@ async function sync(request, env, ctx) {
               AND ts = (SELECT MAX(ts) FROM media_history WHERE device = ?1))`)
         .bind(id, t, title, artist, app));
     }
+    const dev = (col) => `(SELECT ${col} FROM devices WHERE id = ?1)`;
     // Roblox: one row per play session (same game, gaps under 5 minutes).
     const rb = report.roblox;
-    if (rb && /^\d{1,15}$/.test(String(rb.place_id ?? ""))) {
+    const hasRb = !!(rb && /^\d{1,15}$/.test(String(rb.place_id ?? "")));
+    if (hasRb) {
       const place = String(rb.place_id);
-      const latest = "(SELECT MAX(id) FROM roblox_history WHERE device = ?1)";
+      // A different game, or a gap: the session that ran until now gets its end time.
+      stmts.push(db.prepare(`UPDATE roblox_history SET last_seen = ${dev("rbx_seen")}
+          WHERE id = ${dev("rbx_id")} AND last_seen < ${dev("rbx_seen")} AND NOT (place_id = ?3 AND ${dev("rbx_seen")} >= ?2 - ?4)`)
+        .bind(id, t, place, ROBLOX_SESSION_GAP));
       robloxAt = stmts.length;
       stmts.push(db.prepare(`INSERT INTO roblox_history (device, place_id, started, last_seen)
-          SELECT ?1, ?3, ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM roblox_history WHERE id = ${latest} AND place_id = ?3 AND last_seen >= ?2 - ?4)`)
-        .bind(id, t, place, ROBLOX_SESSION_GAP));
-      stmts.push(db.prepare(`UPDATE roblox_history SET last_seen = ?2 WHERE id = ${latest} AND place_id = ?3 AND last_seen >= ?2 - ?4`)
+          SELECT ?1, ?3, ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM roblox_history h, devices d
+            WHERE d.id = ?1 AND h.id = d.rbx_id AND h.place_id = ?3 AND d.rbx_seen >= ?2 - ?4)`)
         .bind(id, t, place, ROBLOX_SESSION_GAP));
       robloxPlace = place;
     }
     // Activity: what is in front. Browsers keep the tab title, Roblox the game; other apps keep only the app name.
     const a = activityOf(report);
     if (a) {
-      const latest = "(SELECT MAX(id) FROM activity WHERE device = ?1)";
-      const same = `id = ${latest} AND app = ?3 AND detail = ?4 AND place_id = ?5 AND url = ?7 AND last_seen >= ?2 - ?6`;
+      const same = `app = ?3 AND detail = ?4 AND place_id = ?5 AND url = ?7`;
+      stmts.push(db.prepare(`UPDATE activity SET last_seen = ${dev("act_seen")}
+          WHERE id = ${dev("act_id")} AND last_seen < ${dev("act_seen")} AND NOT (${same} AND ${dev("act_seen")} >= ?2 - ?6)`)
+        .bind(id, t, a.app, a.detail, a.place, ACTIVITY_GAP, a.url));
       stmts.push(db.prepare(`INSERT INTO activity (device, app, detail, place_id, url, started, last_seen)
-          SELECT ?1, ?3, ?4, ?5, ?7, ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM activity WHERE ${same})`).bind(id, t, a.app, a.detail, a.place, ACTIVITY_GAP, a.url));
-      stmts.push(db.prepare(`UPDATE activity SET last_seen = ?2 WHERE ${same}`).bind(id, t, a.app, a.detail, a.place, ACTIVITY_GAP, a.url));
+          SELECT ?1, ?3, ?4, ?5, ?7, ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM activity a, devices d
+            WHERE d.id = ?1 AND a.id = d.act_id AND a.${same.replace(/ AND /g, " AND a.")} AND d.act_seen >= ?2 - ?6)`)
+        .bind(id, t, a.app, a.detail, a.place, ACTIVITY_GAP, a.url));
     }
+    // The device row: the report, and the running stretch and session (the newest row of each, seen now).
+    const ACT = "(SELECT MAX(id) FROM activity WHERE device = ?1)", RBX = "(SELECT MAX(id) FROM roblox_history WHERE device = ?1)";
+    stmts.push(db.prepare(`INSERT INTO devices (id, name, first_seen, last_seen, remote_ip, report, start_apps, act_id, act_seen, rbx_id, rbx_seen)
+        VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, CASE WHEN ?7 THEN ${ACT} END, CASE WHEN ?7 THEN ?3 END, CASE WHEN ?8 THEN ${RBX} END, CASE WHEN ?8 THEN ?3 END)
+        ON CONFLICT(id) DO UPDATE SET last_seen = ?3, remote_ip = ?4, report = ?5, start_apps = COALESCE(?6, start_apps),
+          act_id = CASE WHEN ?7 THEN ${ACT} ELSE act_id END, act_seen = CASE WHEN ?7 THEN ?3 ELSE act_seen END,
+          rbx_id = CASE WHEN ?8 THEN ${RBX} ELSE rbx_id END, rbx_seen = CASE WHEN ?8 THEN ?3 ELSE rbx_seen END`)
+      .bind(id, name, t, ip, JSON.stringify(report), startApps, a ? 1 : 0, hasRb ? 1 : 0));
   } else {
     stmts.push(db.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").bind(t, id));
   }
@@ -244,8 +279,10 @@ async function sync(request, env, ctx) {
   // Hand out pending commands and mark them sent in the same batch (a batch runs as one transaction).
   stmts.push(db.prepare("SELECT id, action, arg FROM commands WHERE device = ? AND status = 'pending' ORDER BY id").bind(id));
   stmts.push(db.prepare("UPDATE commands SET status = 'sent', sent_at = ? WHERE device = ? AND status = 'pending'").bind(t, id));
+  stmts.push(db.prepare("SELECT checkin FROM devices WHERE id = ?").bind(id));
   const results = await db.batch(stmts);
-  const commands = results[results.length - 2].results.map((c) => ({ id: c.id, action: c.action, arg: c.arg }));
+  const commands = results[results.length - 3].results.map((c) => ({ id: c.id, action: c.action, arg: c.arg }));
+  const checkin = !!results[results.length - 1].results[0]?.checkin;
 
   // A new Roblox session started: look the game name up once (public Roblox API), without delaying the agent.
   if (robloxAt >= 0 && results[robloxAt].meta.changes) ctx.waitUntil(lookupGame(db, robloxPlace).catch((e) => console.error("roblox lookup", e)));
@@ -257,7 +294,8 @@ async function sync(request, env, ctx) {
       db.prepare("DELETE FROM install_codes WHERE expires < ?").bind(t - KEEP_SECONDS),
     ]));
   }
-  return json({ commands, interval: SYNC_SECONDS, agent: AGENT_VERSION });
+  // checkins_ok: the check-ins in this request are stored, so the agent can forget them.
+  return json({ commands, interval: SYNC_SECONDS, agent: AGENT_VERSION, checkin, checkins_ok: true });
 }
 
 const BROWSERS = [[/chrome/i, "Chrome", /\s-\sGoogle Chrome$/i], [/edge/i, "Edge", /\s-\sMicrosoft.{0,2}Edge$/i], [/firefox/i, "Firefox", /\s[-—]\sMozilla Firefox$/i],
@@ -313,6 +351,11 @@ const expireStmt = (db, t) => db.prepare(`UPDATE commands SET status = 'failed',
   WHERE status IN ('pending', 'sent') AND created < ?2`).bind(t, t - COMMAND_TIMEOUT);
 
 // ---- dashboard data
+/** The running activity stretch or Roblox session keeps its latest time on the device row (see sync): put it on the row. */
+function running(rows, id, seen) {
+  for (const r of rows) if (r.id === id && seen > r.last_seen) r.last_seen = seen;
+  return rows;
+}
 // D1's free plan allows 5 million row reads a day, and the dashboard polls every 5 seconds, so every query here goes through an
 // index and reads only rows the page does not have yet: the page sends, per device, the newest activity id, track time, Roblox
 // session id and history time it holds (?cur={"<id>":[act,med,rbx,hist]}), and gets back only rows from there on
@@ -334,7 +377,7 @@ async function devices(env, url, user) {
   const cur = cursors(url);
   const [, devs, cmds] = await db.batch([
     expireStmt(db, t),
-    db.prepare("SELECT id, name, first_seen, last_seen, remote_ip, report, start_apps FROM devices ORDER BY name COLLATE NOCASE"),
+    db.prepare("SELECT id, name, first_seen, last_seen, remote_ip, report, start_apps, act_id, act_seen, rbx_id, rbx_seen FROM devices ORDER BY name COLLATE NOCASE"),
     db.prepare("SELECT id, device, action, arg, label, status, result, by_email, created, done_at FROM commands WHERE created > ? ORDER BY id DESC LIMIT 500").bind(t - KEEP_SECONDS),
   ]);
   const per = [];
@@ -359,9 +402,9 @@ async function devices(env, url, user) {
     report: safeParse(d.report, {}),
     start_apps: safeParse(d.start_apps, []),
     commands: cmds.results.filter((c) => c.device === d.id).slice(0, 6).map(({ device, ...c }) => c),
-    activity: rows[i * 4].results,
+    activity: running(rows[i * 4].results, d.act_id, d.act_seen),
     media_history: rows[i * 4 + 1].results,
-    roblox_history: rows[i * 4 + 2].results,
+    roblox_history: running(rows[i * 4 + 2].results, d.rbx_id, d.rbx_seen),
     history: rows[i * 4 + 3].results,
   }));
   return json({ now: t, me: { email: user.email, name: user.name, picture: user.picture }, devices: out });
@@ -372,22 +415,26 @@ async function behavior(env, url, user) {
   const t = now();
   const days = Math.min(BEHAVIOR_MAX_DAYS, Math.max(1, Math.floor(Number(url.searchParams.get("days")) || 7)));
   const since = t - days * 86400;
-  const devs = (await db.prepare("SELECT id, name, last_seen FROM devices ORDER BY last_seen DESC").all()).results;
+  const devs = (await db.prepare("SELECT id, name, last_seen, act_id, act_seen, checkin FROM devices ORDER BY last_seen DESC").all()).results;
   const asked = String(url.searchParams.get("device") ?? "");
-  const device = devs.find((d) => d.id === asked)?.id ?? devs[0]?.id ?? "";
-  const [acts, tracks] = device ? await db.batch([
-    db.prepare(`SELECT a.app, a.detail, a.url, a.place_id, g.name, a.started, a.last_seen
+  const sel = devs.find((d) => d.id === asked) ?? devs[0];
+  const device = sel?.id ?? "";
+  const [acts, tracks, checks] = device ? await db.batch([
+    db.prepare(`SELECT a.id, a.app, a.detail, a.url, a.place_id, g.name, a.started, a.last_seen
         FROM activity a LEFT JOIN roblox_games g ON g.place_id = a.place_id
-        WHERE a.device = ?1 AND a.last_seen >= ?2 ORDER BY a.id LIMIT ?3`).bind(device, since, BEHAVIOR_MAX_ROWS + 1),
+        WHERE a.device = ?1 AND (a.last_seen >= ?2 OR a.id = ?4) ORDER BY a.id LIMIT ?3`).bind(device, since, BEHAVIOR_MAX_ROWS + 1, sel.act_id ?? -1),
     db.prepare("SELECT ts, title, artist, app FROM media_history WHERE device = ? AND ts >= ? ORDER BY ts LIMIT 5000").bind(device, since),
-  ]) : [{ results: [] }, { results: [] }];
+    db.prepare("SELECT day, ts, status, chips, mood, school FROM checkins WHERE device = ? AND ts >= ? ORDER BY ts LIMIT 2000").bind(device, since),
+  ]) : [{ results: [] }, { results: [] }, { results: [] }];
   return json({
     now: t, days, since, device, me: { email: user.email },
     devices: devs.map((d) => ({ id: d.id, name: d.name, online: t - d.last_seen <= ONLINE_SECONDS })),
     truncated: acts.results.length > BEHAVIOR_MAX_ROWS,
     // Arrays, not objects: a month of stretches is thousands of rows.
-    activity: acts.results.slice(0, BEHAVIOR_MAX_ROWS).map((a) => [a.app, a.detail, a.url, a.place_id ? (a.name || `Game ${a.place_id}`) : "", a.started, a.last_seen]),
+    activity: running(acts.results, sel?.act_id, sel?.act_seen).slice(0, BEHAVIOR_MAX_ROWS).map((a) => [a.app, a.detail, a.url, a.place_id ? (a.name || `Game ${a.place_id}`) : "", a.started, a.last_seen]),
     media: tracks.results.map((m) => [m.ts, m.title, m.artist, m.app]),
+    checkin: !!sel?.checkin,
+    checkins: checks.results.map((c) => [c.day, c.ts, c.status, c.chips ? c.chips.split(",") : [], c.mood, c.school]),
   });
 }
 
@@ -424,9 +471,15 @@ async function rename(env, body) {
   return json({ ok: true });
 }
 
+async function checkinSetting(env, body) {
+  const res = await env.DB.prepare("UPDATE devices SET checkin = ? WHERE id = ?").bind(body.on === true ? 1 : 0, String(body.device ?? "")).run();
+  if (!res.meta.changes) return json({ error: "unknown device" }, 404);
+  return json({ ok: true, on: body.on === true });
+}
+
 async function remove(env, body) {
   const id = String(body.id ?? "");
-  await env.DB.batch(["devices WHERE id", "history WHERE device", "commands WHERE device", "media_history WHERE device", "roblox_history WHERE device", "activity WHERE device"]
+  await env.DB.batch(["devices WHERE id", "history WHERE device", "commands WHERE device", "media_history WHERE device", "roblox_history WHERE device", "activity WHERE device", "checkins WHERE device"]
     .map((w) => env.DB.prepare(`DELETE FROM ${w} = ?`).bind(id)));
   return json({ ok: true });
 }
@@ -437,7 +490,7 @@ async function newInstallCode(env, user) {
   const code = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
   const expires = now() + CODE_SECONDS;
   await env.DB.prepare("INSERT INTO install_codes (code, expires, by_email) VALUES (?, ?, ?)").bind(code, expires, user.email).run();
-  return json({ code, expires, command: `irm ${ORIGIN}/i/${code} | iex` });
+  return json({ code, expires, command: `irm ${ORIGIN}/i/${code} | iex`, me: { email: user.email } });
 }
 
 async function installByCode(request, env, raw) {

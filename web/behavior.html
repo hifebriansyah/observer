@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Am I brain rot? · Command Center</title>
+<title>Report · Command Center</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Crimson+Pro:wght@600;700&family=Spline+Sans+Mono:wght@400;500;600&display=swap">
@@ -14,14 +14,18 @@
 <body data-page="brainrot">
 <div class="shell">
   <div class="page">
-    <div class="pagehead br-head"><h1>Am I brain rot?</h1><span class="summary">screen time, scored</span></div>
+    <div class="pagehead br-head"><h1>Report</h1><span class="summary">Scored times are averages per day.</span></div>
     <div class="br-controls">
-      <label class="br-field"><i data-lucide="monitor"></i><select id="device" aria-label="PC"></select></label>
+      <div class="br-pick">
+        <button type="button" class="br-pickbtn" id="device" aria-haspopup="listbox" aria-expanded="false" aria-label="PC"><span class="dot" id="deviceDot"></span><span id="deviceName">…</span><i data-lucide="chevron-down"></i></button>
+        <div class="menu br-picklist hidden" id="deviceList" role="listbox" aria-label="PC"></div>
+      </div>
       <div class="tabs br-range" id="range" role="group" aria-label="Period">
         <button class="tab" data-days="1">24 hours</button>
         <button class="tab active" data-days="7">7 days</button>
         <button class="tab" data-days="30">30 days</button>
       </div>
+      <button type="button" class="br-checkin hidden" id="checkinBtn" aria-pressed="false"><i data-lucide="sunrise"></i><span>Morning check-in: off</span></button>
       <span class="muted small" id="status">loading…</span>
     </div>
 

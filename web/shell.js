@@ -1,18 +1,15 @@
 // The sidebar (and the top bar on narrow screens), the same on every page.
-// A page sets <body data-page="devices"> or <body data-page="brainrot"> and loads this before its own script.
-// Add device: toggles the add panel on the dashboard (app.js listens to .add-toggle); elsewhere it links to ./?add.
+// A page sets <body data-page="devices">, "brainrot" or "add" and loads this before its own script.
+// Add device links to the add page (add.html, served at /add).
 (function () {
   const page = document.body.dataset.page || '';
   const shell = document.querySelector('.shell');
-  const onDash = !!document.getElementById('addPanel');
   const nav = [
     { page: 'devices', href: './', icon: 'monitor', label: 'Devices' },
-    { page: 'brainrot', href: 'behavior', icon: 'brain', label: 'Am I brain rot?' },
+    { page: 'brainrot', href: 'behavior', icon: 'brain', label: 'Report' },
   ];
   const cur = (n) => (n.page === page ? ' on" aria-current="page' : '');
-  const add = (cls, inner) => onDash
-    ? `<button class="${cls} add-toggle" type="button" aria-label="Add device" title="Add device">${inner}</button>`
-    : `<a class="${cls}" href="./?add" aria-label="Add device" title="Add device">${inner}</a>`;
+  const add = (cls, inner) => `<a class="${cls}${cur({ page: 'add' })}" href="add" aria-label="Add device" title="Add device">${inner}</a>`;
 
   shell.insertAdjacentHTML('afterbegin', `
   <aside class="rail" aria-label="Primary navigation">
