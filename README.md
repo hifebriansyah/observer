@@ -136,6 +136,14 @@ Commissioner when installed, else Georgia and Segoe UI). The agent writes `check
 `checkin-on.txt` (the setting, for when the server cannot be reached), `checkin-done.txt` (the day last answered) and
 `checkin-queue.json` there.
 
+**Offline backlog** (agent `win-3.1`): when a sync fails (no internet, server down), the agent keeps what was in front as runs of
+the same thing (the same thing again within 2 minutes extends the run) and the tracks that started, in `backlog.json` next to
+itself, so a restart keeps them; 7 days or 3,000 runs at most. Once a sync works again, every report joins the backlog until it
+is empty, and it goes up 100 runs a sync, oldest first, with the agent's clock (`now`) so the Worker can correct for a PC clock
+that is off. The Worker replays each run at its own time through the same statements as a live report (`activityStmts`), so
+the Report shows the offline time as if it had been online; a chunk sent again because its reply was lost is not written twice.
+The Roblox play sessions and the device's health are not kept offline; games still show in the activity.
+
 ## Agent self-update
 
 Every sync reply carries the newest agent version (read from `agents/cc-agent.ps1`). An agent running another version downloads the script

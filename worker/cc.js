@@ -43,6 +43,8 @@ const HISTORY_EVERY = 60;        // one history row a minute per device
 const KEEP_SECONDS = 86400;      // history and commands are kept 24 hours
 const ROBLOX_SESSION_GAP = 300;  // the same game reported again within 5 minutes is one session
 const ACTIVITY_GAP = 120;        // the same app/tab/game reported again within 2 minutes is one stretch
+const BACKLOG_MAX = 100;         // offline runs (and tracks) taken per sync; a batch is one D1 query however many statements it has
+const BACKLOG_DAYS = 7;          // older offline runs are dropped
 const ACTIVITY_SHOWN = 60;       // stretches per device the dashboard receives (enough for 8 apps and 8 browser tabs)
 const MEDIA_SHOWN = 15;          // tracks per device the dashboard receives
 const BEHAVIOR_MAX_DAYS = 30;    // the brain rot page looks back at most this far
@@ -180,6 +182,32 @@ function forbiddenPage(email) {
 }
 
 // ---- agent sync: report and command results in, pending commands out
+const dev = (col) => `(SELECT ${col} FROM devices WHERE id = ?1)`;
+/** The two statements that keep the activity stretches for one report of `a` at time `at`: end the running stretch when this
+ * is something else or comes after a gap, and start a new one then. The device row (act_id, act_seen) is the running stretch.
+ * offline: a report from the agent's backlog, written only when it is newer than the running stretch, so a chunk sent again
+ * (its reply was lost) is not written twice. */
+function activityStmts(db, id, at, a, offline) {
+  const same = `app = ?3 AND detail = ?4 AND place_id = ?5 AND url = ?7`;
+  const newer = offline ? ` AND ?2 > COALESCE(${dev("act_seen")}, 0)` : "";
+  return [
+    db.prepare(`UPDATE activity SET last_seen = ${dev("act_seen")}
+        WHERE id = ${dev("act_id")} AND last_seen < ${dev("act_seen")} AND NOT (${same} AND ${dev("act_seen")} >= ?2 - ?6)${newer}`)
+      .bind(id, at, a.app, a.detail, a.place, ACTIVITY_GAP, a.url),
+    db.prepare(`INSERT INTO activity (device, app, detail, place_id, url, started, last_seen)
+        SELECT ?1, ?3, ?4, ?5, ?7, ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM activity a, devices d
+          WHERE d.id = ?1 AND a.id = d.act_id AND a.${same.replace(/ AND /g, " AND a.")} AND d.act_seen >= ?2 - ?6)${newer}`)
+      .bind(id, at, a.app, a.detail, a.place, ACTIVITY_GAP, a.url),
+  ];
+}
+/** A media_history row when a different track starts playing (the same title, artist and app as the newest row is skipped). */
+function trackStmt(db, id, at, title, artist, app) {
+  return db.prepare(`INSERT INTO media_history (device, ts, title, artist, app)
+      SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+        SELECT 1 FROM media_history WHERE device = ?1 AND (ts >= ?2 OR (title = ?3 AND artist = ?4 AND app = ?5
+          AND ts = (SELECT MAX(ts) FROM media_history WHERE device = ?1))))`)
+    .bind(id, at, String(title).trim().slice(0, 200), String(artist ?? "").trim().slice(0, 200), String(app ?? "").trim().slice(0, 100));
+}
 async function sync(request, env, ctx) {
   const ip = request.headers.get("CF-Connecting-IP") || "";
   const auth = request.headers.get("Authorization") || "";
@@ -213,6 +241,31 @@ async function sync(request, env, ctx) {
       .bind(id, day, ts, status, [...new Set(chips)].join(","), mood, school));
   }
 
+  // The offline backlog: what was in front while syncs failed (runs of the same thing, oldest first) and the tracks that started,
+  // sent in chunks of up to BACKLOG_MAX once the agent is back. Replayed at their own times through the same statements as a live
+  // report, so the stretches come out as if every report had arrived. Times are the agent's clock, moved by its offset from ours.
+  const bl = body.backlog && typeof body.backlog === "object" ? body.backlog : null;
+  const backlogPlaces = new Set();
+  if (bl) {
+    const skew = Number.isInteger(body.now) && Math.abs(t - body.now) < 86400 ? t - body.now : 0;
+    const lo = t - BACKLOG_DAYS * 86400;
+    const at = (v) => { const x = Number(v); return Number.isInteger(x) && x + skew >= lo && x + skew <= t ? x + skew : null; };
+    for (const r of (Array.isArray(bl.tracks) ? bl.tracks : []).slice(0, BACKLOG_MAX)) {
+      const ts = at(r?.ts);
+      if (ts !== null && typeof r.title === "string" && r.title.trim()) stmts.push(trackStmt(db, id, ts, r.title, r.artist, r.app));
+    }
+    for (const r of (Array.isArray(bl.acts) ? bl.acts : []).slice(0, BACKLOG_MAX)) {
+      const from = at(r?.from), to = at(r?.to);
+      if (from === null || to === null || to < from) continue;
+      const a = activityOf({ focus: { app: r.app, title: r.title, url: r.url }, roblox: { place_id: r.place } });
+      if (!a) continue;
+      stmts.push(...activityStmts(db, id, from, a, true));
+      stmts.push(db.prepare(`UPDATE devices SET act_id = (SELECT MAX(id) FROM activity WHERE device = ?1), act_seen = ?2
+          WHERE id = ?1 AND COALESCE(act_seen, 0) < ?2`).bind(id, to));
+      if (a.place) backlogPlaces.add(a.place);
+    }
+  }
+
   const report = body.report && typeof body.report === "object" ? body.report : null;
   if (report) {
     const name = String(report.name || report.hostname || id).trim().slice(0, 64) || id;
@@ -232,15 +285,7 @@ async function sync(request, env, ctx) {
       .bind(id, t, num(report.cpu), memPct, mainTemp(report), gpuTemps.length ? Math.max(...gpuTemps) : null, HISTORY_EVERY - 5));
     // Media history: a row when a different track starts playing (same title, artist and app as the last row is skipped).
     const m = report.media;
-    if (m && m.playing === true && typeof m.title === "string" && m.title.trim()) {
-      const title = m.title.trim().slice(0, 200), artist = String(m.artist ?? "").trim().slice(0, 200), app = String(m.app ?? "").trim().slice(0, 100);
-      stmts.push(db.prepare(`INSERT INTO media_history (device, ts, title, artist, app)
-          SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
-            SELECT 1 FROM media_history WHERE device = ?1 AND title = ?3 AND artist = ?4 AND app = ?5
-              AND ts = (SELECT MAX(ts) FROM media_history WHERE device = ?1))`)
-        .bind(id, t, title, artist, app));
-    }
-    const dev = (col) => `(SELECT ${col} FROM devices WHERE id = ?1)`;
+    if (m && m.playing === true && typeof m.title === "string" && m.title.trim()) stmts.push(trackStmt(db, id, t, m.title, m.artist, m.app));
     // Roblox: one row per play session (same game, gaps under 5 minutes).
     const rb = report.roblox;
     const hasRb = !!(rb && /^\d{1,15}$/.test(String(rb.place_id ?? "")));
@@ -259,16 +304,7 @@ async function sync(request, env, ctx) {
     }
     // Activity: what is in front. Browsers keep the tab title, Roblox the game; other apps keep only the app name.
     const a = activityOf(report);
-    if (a) {
-      const same = `app = ?3 AND detail = ?4 AND place_id = ?5 AND url = ?7`;
-      stmts.push(db.prepare(`UPDATE activity SET last_seen = ${dev("act_seen")}
-          WHERE id = ${dev("act_id")} AND last_seen < ${dev("act_seen")} AND NOT (${same} AND ${dev("act_seen")} >= ?2 - ?6)`)
-        .bind(id, t, a.app, a.detail, a.place, ACTIVITY_GAP, a.url));
-      stmts.push(db.prepare(`INSERT INTO activity (device, app, detail, place_id, url, started, last_seen)
-          SELECT ?1, ?3, ?4, ?5, ?7, ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM activity a, devices d
-            WHERE d.id = ?1 AND a.id = d.act_id AND a.${same.replace(/ AND /g, " AND a.")} AND d.act_seen >= ?2 - ?6)`)
-        .bind(id, t, a.app, a.detail, a.place, ACTIVITY_GAP, a.url));
-    }
+    if (a) stmts.push(...activityStmts(db, id, t, a, false));
     // The device row: the report, and the running stretch and session (the newest row of each, seen now).
     const ACT = "(SELECT MAX(id) FROM activity WHERE device = ?1)", RBX = "(SELECT MAX(id) FROM roblox_history WHERE device = ?1)";
     stmts.push(db.prepare(`INSERT INTO devices (id, name, first_seen, last_seen, remote_ip, report, start_apps, act_id, act_seen, rbx_id, rbx_seen)
@@ -292,6 +328,7 @@ async function sync(request, env, ctx) {
 
   // A new Roblox session started: look the game name up once (public Roblox API), without delaying the agent.
   if (robloxAt >= 0 && results[robloxAt].meta.changes) ctx.waitUntil(lookupGame(db, robloxPlace).catch((e) => console.error("roblox lookup", e)));
+  for (const place of [...backlogPlaces].slice(0, 3)) ctx.waitUntil(lookupGame(db, place).catch((e) => console.error("roblox lookup", e)));
 
   if (Math.random() < 0.01) {
     ctx.waitUntil(db.batch([
@@ -301,7 +338,7 @@ async function sync(request, env, ctx) {
     ]));
   }
   // checkins_ok: the check-ins in this request are stored, so the agent can forget them.
-  return json({ commands, interval: SYNC_SECONDS, agent: AGENT_VERSION, checkin, checkins_ok: true });
+  return json({ commands, interval: SYNC_SECONDS, agent: AGENT_VERSION, checkin, checkins_ok: true, backlog_ok: !!bl });
 }
 
 const BROWSERS = [[/chrome/i, "Chrome", /\s-\sGoogle Chrome$/i], [/edge/i, "Edge", /\s-\sMicrosoft.{0,2}Edge$/i], [/firefox/i, "Firefox", /\s[-—]\sMozilla Firefox$/i],

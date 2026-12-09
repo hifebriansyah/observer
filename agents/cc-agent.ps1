@@ -4,7 +4,7 @@
 # runs them and sends the results back at once.
 # WSL services and /var/www sites are added only if WSL is installed.
 $ErrorActionPreference = 'Continue'
-$AgentVersion = 'win-3.0'
+$AgentVersion = 'win-3.1'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Cfg = Get-Content (Join-Path $Dir 'config.json') -Raw | ConvertFrom-Json
@@ -701,6 +701,47 @@ function Update-Agent($want) {
   } catch { Write-Log "update failed: $_"; return $false }
 }
 
+# ---- offline backlog: what was in front while syncs failed (no internet, server down), as runs of the same thing (from, to in
+# unix seconds; the same thing again within 2 minutes extends the run, like a stretch on the server) and the tracks that started.
+# Kept in backlog.json so a restart keeps it. Once a sync works again, every report joins the backlog until it is empty and the
+# backlog goes up in chunks of 100, oldest first; the server writes each at its own time. 7 days or 3000 runs at most.
+$BacklogFile = Join-Path $Dir 'backlog.json'
+$script:BlActs = @(); $script:BlTracks = @()
+try {
+  if (Test-Path $BacklogFile) {
+    $j = Get-Content $BacklogFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $script:BlActs = @($j.acts | Where-Object { $_ } | ForEach-Object { $_ })
+    $script:BlTracks = @($j.tracks | Where-Object { $_ } | ForEach-Object { $_ })
+  }
+} catch { Write-Log "backlog: $_" }
+function Save-Backlog {
+  try { [IO.File]::WriteAllText($BacklogFile, (ConvertTo-Json @{ acts = @($script:BlActs); tracks = @($script:BlTracks) } -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false)) } catch { Write-Log "backlog: $_" }
+}
+function Add-Backlog($r, [long]$ts) {
+  $f = $r.focus
+  if ($f -and $f.app) {
+    $app = "$($f.app)"; $title = "$($f.title)"; $url = "$($f.url)"
+    $place = if ($r.roblox -and $r.roblox.place_id) { "$($r.roblox.place_id)" } else { '' }
+    $last = if (@($script:BlActs).Count) { @($script:BlActs)[-1] } else { $null }
+    if ($last -and "$($last.app)" -ceq $app -and "$($last.title)" -ceq $title -and "$($last.url)" -ceq $url -and "$($last.place)" -ceq $place -and ($ts - [long]$last.to) -le 120) {
+      $last.to = $ts
+    } else {
+      $script:BlActs = @(@($script:BlActs) + @([pscustomobject]@{ from = $ts; to = $ts; app = $app; title = $title; url = $url; place = $place }))
+    }
+  }
+  $m = $r.media
+  if ($m -and $m.playing -and "$($m.title)".Trim()) {
+    $lt = if (@($script:BlTracks).Count) { @($script:BlTracks)[-1] } else { $null }
+    if (-not ($lt -and "$($lt.title)" -ceq "$($m.title)" -and "$($lt.artist)" -ceq "$($m.artist)" -and "$($lt.app)" -ceq "$($m.app)")) {
+      $script:BlTracks = @(@($script:BlTracks) + @([pscustomobject]@{ ts = $ts; title = "$($m.title)"; artist = "$($m.artist)"; app = "$($m.app)" }))
+    }
+  }
+  $old = $ts - 7 * 86400
+  $script:BlActs = @($script:BlActs | Where-Object { [long]$_.to -ge $old } | Select-Object -Last 3000)
+  $script:BlTracks = @($script:BlTracks | Where-Object { [long]$_.ts -ge $old } | Select-Object -Last 1000)
+  Save-Backlog
+}
+
 function Send-Sync($obj) {
   $body = [Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Depth 6 -Compress))
   try {
@@ -737,11 +778,32 @@ while ($true) {
       $sentCheckins = @($script:CheckinQueue)
       if ($sentCheckins.Count) { $msg.checkins = $sentCheckins }
       try { $msg.report = New-Report } catch { Write-Log "report error: $_" }
+      $ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+      $queued = $false; $nActs = 0; $nTracks = 0
+      if ($msg.report -and (@($script:BlActs).Count -or @($script:BlTracks).Count)) {
+        # Still catching up: this report joins the backlog, so the server gets everything in order.
+        Add-Backlog $msg.report $ts; $queued = $true
+        foreach ($k in 'focus', 'roblox', 'media') { [void]$msg.report.Remove($k) }
+      }
+      if (@($script:BlActs).Count -or @($script:BlTracks).Count) {
+        $acts = @($script:BlActs | Select-Object -First 100); $tracks = @($script:BlTracks | Select-Object -First 100)
+        $nActs = $acts.Count; $nTracks = $tracks.Count
+        $msg.backlog = @{ acts = $acts; tracks = $tracks }; $msg.now = $ts
+      }
       if (((Get-Date) - $script:StartAt).TotalMinutes -ge 10) {
         try { $msg.start_apps = @(Get-StartMenuApps); $script:StartAt = Get-Date } catch { Write-Log "start apps: $_" }
       }
       $res = Send-Sync $msg
-      if (-not $res) { if ($msg.start_apps) { $script:StartAt = [datetime]::MinValue }; break }
+      if (-not $res) {
+        if ($msg.report -and -not $queued) { try { Add-Backlog $msg.report $ts } catch { Write-Log "backlog: $_" } }
+        if ($msg.start_apps) { $script:StartAt = [datetime]::MinValue }; break
+      }
+      if (($nActs -or $nTracks) -and $res.backlog_ok -eq $true) {
+        $script:BlActs = @($script:BlActs | Select-Object -Skip $nActs)
+        $script:BlTracks = @($script:BlTracks | Select-Object -Skip $nTracks)
+        Save-Backlog
+        if (-not @($script:BlActs).Count -and -not @($script:BlTracks).Count) { Write-Log "backlog sent" }
+      }
       $script:Results = @()
       if ($null -ne $res.checkin) { Set-CheckinOn ($res.checkin -eq $true) }
       if ($sentCheckins.Count -and $res.checkins_ok -eq $true) {
