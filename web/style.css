@@ -441,7 +441,8 @@ a { color: var(--accent); }
 .fl-find { position: relative; display: flex; align-items: center; flex: 0 1 320px; }
 .fl-find svg { position: absolute; left: 10px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
 .fl-find input { width: 100%; padding-left: 32px; }
-.fl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; }
+.fl-grid { column-width: 340px; column-gap: 16px; }   /* masonry: cards flow down the columns, no gaps under short ones */
+.fl-grid > .fl-card { break-inside: avoid; margin-bottom: 16px; }
 .fl-head { display: flex; align-items: center; gap: 8px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); }
 .fl-head svg { width: 18px; height: 18px; }
 .fl-head h2 { font: 600 20px/26px var(--serif); margin: 0; flex: 1; }
