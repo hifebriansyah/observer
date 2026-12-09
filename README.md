@@ -11,7 +11,7 @@ Open **https://cc.situs.id/**. It asks for the shared situs.id Google sign-in (a
 ## Look
 
 Warm light theme (cream cards, Crimson Pro headings, Commissioner text, Spline Sans Mono numbers, from Google Fonts), an icon
-rail on the left, the same on every page (Devices, Report, Add device, who is signed in, sign out; a top bar with the same
+rail on the left, the same on every page (Devices, Report, Flags, Add device, who is signed in, sign out; a top bar with the same
 buttons on narrow screens; `web/shell.js` draws it), Lucide icons. Every page has the same content width
 (`--page-max`, 1440px, and `--page-pad` in `web/style.css`), so the title and the cards line up when you switch pages.
 Each PC is one card with boxed sections: **Computer stats** and **Last hour**, **Media** and **Recent media**, **Focus**, **Open apps**,
@@ -51,8 +51,8 @@ how rotted one PC's screen time is, from the same *Recent apps* stretches and *R
   games), video (YouTube, Netflix, Twitch…), social scrolling (Facebook, X, Reddit, Instagram feed…). Productivity:
   working (work and study apps and sites), learning (school platforms by site: Sekolah.mu, belajar.id, Google Classroom,
   Ruangguru, Zenius, Quizizz…, and learning videos), socialize (chat apps). Neutral, shown but never scored: music (Spotify, YouTube Music,
-  SoundCloud…, and YouTube music videos by title) and everything else. The rules are lists of sites and app names at
-  the top of `web/behavior.js`; a title with brain rot words (skibidi, rizz, tung tung sahur…) counts as short form, and a video
+  SoundCloud…, and YouTube music videos by title) and everything else. The rules are lists of sites and app names in
+  `web/rules.js` (shown on the Flags page); a title with brain rot words (skibidi, rizz, tung tung sahur…) counts as short form, and a video
   whose title has study words (tutorial, math, belajar, soal, rumus, UTBK…) or maker/tech/science words (ESP32, Arduino, DIY, robot,
   science, how to, built…) or cooking words (recipe, cooking, baking, resep, masak…; not the slang "let him cook") and no game words counts as learning. YouTube pages that never name the video (YouTube on TV, the home page,
   history, playlists) go to everything else, not scored.
@@ -97,7 +97,7 @@ how rotted one PC's screen time is, from the same *Recent apps* stretches and *R
 - Hours and days are in the browser's local time. It sees only what was in front while someone was logged in, so a video left playing counts,
   unless the PC is locked or Windows turned the screen off (agent `win-2.9`): that time is not activity at all.
 - The Worker only hands out the rows (`GET /api/behavior?device=&days=`, at most 30 days and 50,000 stretches); the sorting and scoring
-  happen in the browser. A rule change shows locally on reload; cc.situs.id needs `deploy_worker.py`, since `behavior.js` is bundled into the Worker. On a Worker without that endpoint the page falls back to the
+  happen in the browser. A rule change shows locally on reload; cc.situs.id needs `deploy_worker.py`, since `behavior.js` and `rules.js` are bundled into the Worker. On a Worker without that endpoint the page falls back to the
   dashboard's latest 30 stretches per PC and says so.
 
 ## Remote control
@@ -162,7 +162,9 @@ Self-update means whoever controls the Worker (your Cloudflare account and token
 | `worker/cc.jsonc` | Name, domain, D1 binding, owner emails, rate limit, files bundled as text modules. |
 | `web/` | Dashboard (`index.html`, `app.js`, `style.css`), bundled into the Worker. Refreshes every 5 seconds, not while the tab is hidden. Each refresh asks only for rows newer than the ones it holds (`/api/devices?cur=`, through the indexes), since D1's free plan allows 5 million row reads a day and a refresh that ranked whole tables used about 16,000 (the limit ran out on 8 Dec 2026: every API call and agent sync failed until midnight UTC). Writes are limited too (100,000 rows a day): a report that changes nothing but the time writes only the device row, which holds the running activity stretch and Roblox session (`act_id`/`act_seen`, `rbx_id`/`rbx_seen`); their own rows get their end time when they end. About 2.5 writes per report instead of 4, so 3 PCs on around the clock use about two thirds of the limit. |
 | `CLAUDE.md` | Rules for the brain rot page: what each criterion measures, its five-level scale, the points and their sources. |
-| `web/behavior.html`, `web/behavior.js` | The *Am I brain rot?* page (`/behavior`): classification rules, score and charts, all in the browser. Shares `style.css`. |
+| `web/behavior.html`, `web/behavior.js` | The *Am I brain rot?* page (`/behavior`): score and charts, all in the browser (the classification rules are in `rules.js`). Shares `style.css`. |
+| `web/rules.js` | The classification rules shared by the Report and Flags pages: the category sites, apps and title words, `classify()` (which also says which rule matched), the search sites and the negative and positive search words. Loaded before the page's own script. |
+| `web/flags.html`, `web/flags.js` | The *Flags* page (`/flags`): every category's sites, apps and title words as lists read from `rules.js`, a find box, and a title checker that shows the category a title lands in, the site, app, address or word that decided it, and whether it would be a negative or positive search. Nothing is loaded from the server. |
 | `web/add.html`, `web/add.js` | The *Add device* page (`/add`): platform picker, one-time install command (`POST /api/install-code`), countdown, copy. Shares `style.css`. |
 | `web/shell.js` | The sidebar and narrow-screen top bar, the same on every page. A page sets `<body data-page="…">` and loads it before its own script. |
 | `agents/cc-agent.ps1` | The Windows agent (PowerShell 5.1). Syncs every 10 seconds. Log: `%LOCALAPPDATA%\cc-agent\agent.log`. |

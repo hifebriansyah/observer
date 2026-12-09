@@ -423,3 +423,32 @@ a { color: var(--accent); }
 .soon { margin: 0; display: flex; gap: 8px; align-items: flex-start; color: var(--muted); }
 .soon svg.lucide { margin-top: 3px; color: var(--primary); }
 @media (max-width: 1023px) { .add { padding-top: 16px; padding-bottom: 16px; gap: 16px; } }
+
+/* ---- Flags page: the category rules and a title checker */
+.fl { width: 100%; max-width: var(--page-max); margin: 0 auto; padding: 24px var(--page-pad) 32px; display: flex; flex-direction: column; gap: 16px; }
+.fl .pagehead { padding: 0; max-width: none; }
+.fl-test { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 20px 24px; display: grid; gap: 14px; }
+.fl-test h2 { font: 600 20px/26px var(--serif); margin: 0; }
+.fl-fields { display: grid; grid-template-columns: 2fr 1.4fr 0.8fr; gap: 12px; }
+.fl-field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.fl-field em { font-style: normal; }
+.fl-field input, .fl-find input { font: 400 14px var(--sans); color: var(--text); background: var(--bg, #fff); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.fl-field input:focus, .fl-find input:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+.fl-result { display: grid; gap: 6px; min-height: 48px; }
+.fl-verdict { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fl-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.fl-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fl-find { position: relative; display: flex; align-items: center; flex: 0 1 320px; }
+.fl-find svg { position: absolute; left: 10px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
+.fl-find input { width: 100%; padding-left: 32px; }
+.fl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; }
+.fl-head { display: flex; align-items: center; gap: 8px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); }
+.fl-head svg { width: 18px; height: 18px; }
+.fl-head h2 { font: 600 20px/26px var(--serif); margin: 0; flex: 1; }
+.fl-body { padding: 14px 20px 18px; display: grid; gap: 12px; }
+.fl-sec { display: grid; gap: 6px; }
+.fl-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.fl-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.fl-chip { background: var(--track); border-radius: 6px; padding: 1px 7px; line-height: 20px; }
+[hidden] { display: none !important; }
+@media (max-width: 640px) { .fl-fields { grid-template-columns: 1fr; } }

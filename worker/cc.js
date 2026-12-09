@@ -4,6 +4,7 @@
 //   GET  /                       dashboard            owner (situs.id Google sign-in + OWNER_EMAILS); else to the sign-in page
 //   GET  /app.js, /style.css, /shell.js   dashboard files (shell.js: the sidebar on every page)   owner
 //   GET  /behavior               "Am I brain rot?" page (behavior.js scores one PC's activity in the browser)   owner
+//   GET  /flags                  the category rules (rules.js): sites, apps and words per category, and a title checker   owner
 //   GET  /add, /add.js           Add device page: pick a platform, get a one-time install command   owner
 //   GET  /api/devices            all devices          owner
 //   GET  /api/behavior?device=&days=   one PC's activity and tracks over the last 1-30 days (default: latest PC, 7)   owner
@@ -22,6 +23,9 @@ import PAGE from "./index.html";
 import APP_JS from "./app.js.txt";
 import BEHAVIOR_PAGE from "./behavior.html";
 import BEHAVIOR_JS from "./behavior.js.txt";
+import RULES_JS from "./rules.js.txt";
+import FLAGS_PAGE from "./flags.html";
+import FLAGS_JS from "./flags.js.txt";
 import ADD_PAGE from "./add.html";
 import ADD_JS from "./add.js.txt";
 import SHELL_JS from "./shell.js.txt";
@@ -128,7 +132,7 @@ export default {
 
       // ---- owner
       const who = await whoIs(request, env);
-      const page = { "/": PAGE, "/behavior": BEHAVIOR_PAGE, "/add": ADD_PAGE }[path];
+      const page = { "/": PAGE, "/behavior": BEHAVIOR_PAGE, "/flags": FLAGS_PAGE, "/add": ADD_PAGE }[path];
       if (page && method === "GET") {
         if (!who.user) return Response.redirect(path === "/" ? LOGIN : `https://auth.situs.id/login?return=${encodeURIComponent(ORIGIN + path)}`, 302);
         if (!who.owner) return text(forbiddenPage(who.user.email), "text/html; charset=utf-8", 403, { "Content-Security-Policy": CSP });
@@ -139,6 +143,8 @@ export default {
         if (path === "/app.js") return text(APP_JS, "text/javascript; charset=utf-8");
         if (path === "/style.css") return text(STYLE, "text/css; charset=utf-8");
         if (path === "/behavior.js") return text(BEHAVIOR_JS, "text/javascript; charset=utf-8");
+        if (path === "/rules.js") return text(RULES_JS, "text/javascript; charset=utf-8");
+        if (path === "/flags.js") return text(FLAGS_JS, "text/javascript; charset=utf-8");
         if (path === "/add.js") return text(ADD_JS, "text/javascript; charset=utf-8");
         if (path === "/shell.js") return text(SHELL_JS, "text/javascript; charset=utf-8");
         if (path === "/api/devices") return await devices(env, url, who.user);

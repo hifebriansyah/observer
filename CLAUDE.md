@@ -1,7 +1,7 @@
 # cc: notes for Claude
 
 The command center (README.md explains the whole project). This file holds the rules for the **"Am I brain rot?" page**
-(`web/behavior.html`, `web/behavior.js`): what each criterion measures and the scale that rates it. Change the page to match this
+(`web/behavior.html`, `web/behavior.js`, with the category and search word lists in `web/rules.js`, also shown on the Flags page): what each criterion measures and the scale that rates it. Change the page to match this
 file, and this file first when the rules change.
 
 > Status: first version, in use on the page (`SCALES` and `POINTS` in `web/behavior.js`). Keep the two in step.
@@ -146,7 +146,7 @@ time).
   ("anjing", "babi") are left out: "anjing lucu" is a cute dog. The same words again within 2 minutes are one search; Google's
   timer pages ("40:09 - Google Search") are not searches. Counted per day like the time rows, so 1 negative search in 7 days is
   0.1 a day (Fair) and 1 in a single day is High. The scale is a pick, not from a source: none is Low, and more than 3 a
-  day is Danger. The lists are `FLAGS` in `web/behavior.js`.
+  day is Danger. The lists are `FLAGS` in `web/rules.js`.
 
 ## Neutral (not scored)
 

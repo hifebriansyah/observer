@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Flags · Command Center</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Crimson+Pro:wght@600;700&family=Spline+Sans+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/lucide@1.88.0/dist/umd/lucide.min.js"></script>
+</head>
+<body data-page="flags">
+<div class="shell">
+  <div class="page">
+    <main class="fl">
+      <div class="pagehead"><h1>Flags</h1><span class="summary">The sites, apps and words that put activity in each category.</span></div>
+
+      <section class="fl-test" aria-labelledby="test-heading">
+        <h2 id="test-heading">Check a title</h2>
+        <div class="fl-fields">
+          <label class="fl-field"><span>Tab title or search words</span><input id="tTitle" type="text" autocomplete="off" spellcheck="false" placeholder="Every Way To Cook an Egg - YouTube"></label>
+          <label class="fl-field"><span>Address <em>(optional)</em></span><input id="tUrl" type="text" autocomplete="off" spellcheck="false" placeholder="youtube.com/watch?v=…"></label>
+          <label class="fl-field fl-app"><span>App</span><input id="tApp" type="text" autocomplete="off" spellcheck="false" value="Chrome"></label>
+        </div>
+        <div class="fl-result" id="result" aria-live="polite"></div>
+      </section>
+
+      <div class="fl-bar">
+        <label class="fl-find"><i data-lucide="search"></i><input id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Find a word, site or app" aria-label="Find a word, site or app"></label>
+        <span class="muted small" id="order"></span>
+      </div>
+      <div class="fl-grid" id="lists"></div>
+    </main>
+  </div>
+</div>
+
+<script src="shell.js"></script>
+<script src="rules.js"></script>
+<script src="flags.js"></script>
+</body>
+</html>

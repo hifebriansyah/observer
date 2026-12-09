@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local dev for the dashboard, on live data from prod. Stdlib only, no Node, no wrangler.
     python3 cc/tools/dev_server.py            then open http://localhost/for-fun/cc/ (Apache, see .htaccess) or http://localhost:8788/
-Serves web/ (index.html, app.js, style.css, behavior.html, behavior.js, add.html, add.js, shell.js) straight from disk (edit, reload, see it) and passes /api/* to
+Serves web/ (index.html, app.js, style.css, behavior.html, behavior.js, rules.js, flags.html, flags.js, add.html, add.js, shell.js) straight from disk (edit, reload, see it) and passes /api/* to
 https://cc.situs.id, so the devices, commands and install codes are the real ones: a command sent here really runs on that PC.
 It signs you in to prod with a one-hour situs.id session it makes itself from SITUS_SESSION_SECRET (auth/.env), for the
 first address in OWNER_EMAILS. That session is as strong as your Google sign-in, so the server listens on 127.0.0.1 only.
@@ -31,6 +31,9 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/style.css": ("style.css", "text/css; charset=utf-8"),
          "/behavior": ("behavior.html", "text/html; charset=utf-8"),
          "/behavior.js": ("behavior.js", "text/javascript; charset=utf-8"),
+         "/rules.js": ("rules.js", "text/javascript; charset=utf-8"),
+         "/flags": ("flags.html", "text/html; charset=utf-8"),
+         "/flags.js": ("flags.js", "text/javascript; charset=utf-8"),
          "/add": ("add.html", "text/html; charset=utf-8"),
          "/add.js": ("add.js", "text/javascript; charset=utf-8"),
          "/shell.js": ("shell.js", "text/javascript; charset=utf-8")}
