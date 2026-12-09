@@ -47,13 +47,29 @@ const SOCIAL_APPS = /instagram|facebook|snapchat|threads|reddit|^x$/i;
 const VIDEO_APPS = /netflix|vlc|media player|movies & tv|mpc-hc|potplayer|disney|prime video|plex|stremio/i;
 const WORK_APPS = /code|visual studio|cursor|windsurf|terminal|powershell|command prompt|windows command|word|excel|powerpoint|onenote|outlook|teams|slack|zoom|notion|obsidian|figma|photoshop|illustrator|premiere|davinci|blender|unity|godot|android studio|intellij|pycharm|webstorm|sublime|notepad\+\+|acrobat|libreoffice|anki|geogebra|matlab|rstudio|jupyter|github desktop|postman|dbeaver|putty|wsl|ubuntu|claude|chatgpt|canva|autocad|sketchup|krita|gimp|inkscape|audacity|fl studio|ableton|obs/i;
 
+// YouTube channels that decide a video's category, whatever its title says (exact channel names, any case). The Worker looks each
+// video's channel up once; a channel page (youtube.com/@…) names its channel in the tab title. A Short stays short form.
+const CHANNELS = {
+  learn: ["Nick's Kitchen"],
+  work: [],
+  video: [],
+  music: [],
+  games: [],
+  rot: [],
+};
+const channelCat = (ch) => {
+  const c = String(ch || '').trim().toLowerCase();
+  return c ? Object.keys(CHANNELS).find((k) => CHANNELS[k].some((n) => n.toLowerCase() === c)) || '' : '';
+};
+
 function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\.|^m\./, '').toLowerCase(); } catch { return ''; }
 }
-/** One stretch -> {cat, label, host, slang, why}. why = {how, text, game}: what decided the category (the site, app, address part
- * or title word that matched; how is 'site', 'app', 'address', 'title' or '' for Everything else), and game: the game word that
- * kept a video from counting as learning. */
-function classify(app, detail, url, game) {
+/** One stretch -> {cat, label, host, slang, why, channel}. why = {how, text, game}: what decided the category (the site, app,
+ * address part, title word or YouTube channel that matched; how is 'site', 'app', 'address', 'title', 'channel' or '' for
+ * Everything else), and game: the game word that kept a video from counting as learning. channel: the video's YouTube channel,
+ * from the Worker's lookup, or the channel page's tab title. */
+function classify(app, detail, url, game, channel = '') {
   const host = hostOf(url);
   const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return ''; } })();
   const text = `${detail} ${game}`;
@@ -82,7 +98,11 @@ function classify(app, detail, url, game) {
   else if ((cat === 'video' || cat === 'other') && !gameHit && by('title', STUDY, detail)) cat = cat === 'video' ? 'learn' : 'work';
   else if (cat === 'video' && !gameHit && by('title', KNOWLEDGE, detail)) cat = 'learn';
   if (cat === 'video' && gameHit && (STUDY.test(detail) || KNOWLEDGE.test(detail))) why.game = gameHit;
-  return { cat, label, host, slang, why };
+  // A listed YouTube channel decides last, so it wins over title words; not for a Short (its address made it short form).
+  if (!channel && host.endsWith('youtube.com') && /^\/@[^/]+/.test(path)) channel = detail.replace(/^\(\d+\)\s*/, '').replace(/\s-\sYouTube$/i, '').trim();
+  const byChannel = host.endsWith('youtube.com') && !/^\/shorts\//.test(path) ? channelCat(channel) : '';
+  if (byChannel) { cat = byChannel; why = { how: 'channel', text: channel }; }
+  return { cat, label, host, slang, why, channel };
 }
 
 // Searches, from the tab title of a search results page (the address is saved without its query, so the title is the only

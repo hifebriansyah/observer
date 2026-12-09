@@ -136,6 +136,12 @@ Commissioner when installed, else Georgia and Segoe UI). The agent writes `check
 `checkin-on.txt` (the setting, for when the server cannot be reached), `checkin-done.txt` (the day last answered) and
 `checkin-queue.json` there.
 
+**YouTube channels**: a video's address keeps its id (`watch?v=`, `/shorts/`), and when a stretch on a video starts the Worker
+looks its channel up once from YouTube's public oEmbed address (no key) and keeps it in `youtube_videos` (a removed or private
+video is kept with no channel, so it is not asked again). `/api/behavior` sends the channel with each stretch, and `CHANNELS` in
+`web/rules.js` puts a listed channel's videos in a category whatever their title says (a Short stays short form). A channel page
+(`youtube.com/@…`) names its channel in the tab title. Videos saved before their id was kept (plain `youtube.com/watch`) have no channel.
+
 **Offline backlog** (agent `win-3.1`): when a sync fails (no internet, server down), the agent keeps what was in front as runs of
 the same thing (the same thing again within 2 minutes extends the run) and the tracks that started, in `backlog.json` next to
 itself, so a restart keeps them; 7 days or 3,000 runs at most. Once a sync works again, every report joins the backlog until it
@@ -172,12 +178,12 @@ Self-update means whoever controls the Worker (your Cloudflare account and token
 | `CLAUDE.md` | Rules for the brain rot page: what each criterion measures, its five-level scale, the points and their sources. |
 | `web/behavior.html`, `web/behavior.js` | The *Am I brain rot?* page (`/behavior`): score and charts, all in the browser (the classification rules are in `rules.js`). Shares `style.css`. |
 | `web/rules.js` | The classification rules shared by the Report and Flags pages: the category sites, apps and title words, `classify()` (which also says which rule matched), the search sites and the negative and positive search words. Loaded before the page's own script. |
-| `web/flags.html`, `web/flags.js` | The *Flags* page (`/flags`): every category's sites, apps and title words as lists read from `rules.js`, a find box, and a title checker that shows the category a title lands in, the site, app, address or word that decided it, and whether it would be a negative or positive search. Nothing is loaded from the server. |
+| `web/flags.html`, `web/flags.js` | The *Flags* page (`/flags`): every category's sites, apps and title words as lists read from `rules.js`, a find box, and one checker field that takes an app, a tab title, search words, a YouTube channel or an address and shows where each reading lands and the site, app, address, word or channel that decided it. Nothing is loaded from the server. |
 | `web/add.html`, `web/add.js` | The *Add device* page (`/add`): platform picker, one-time install command (`POST /api/install-code`), countdown, copy. Shares `style.css`. |
 | `web/shell.js` | The sidebar and narrow-screen top bar, the same on every page. A page sets `<body data-page="…">` and loads it before its own script. |
 | `agents/cc-agent.ps1` | The Windows agent (PowerShell 5.1). Syncs every 10 seconds. Log: `%LOCALAPPDATA%\cc-agent\agent.log`. |
 | `agents/wsl-status.sh` | Run inside WSL by the agent: services and sites. |
-| `db/schema.sql` | D1 tables: devices, history, media_history, roblox_history, roblox_games, activity, commands, install_codes, checkins. `db/d1.json` has the database id. |
+| `db/schema.sql` | D1 tables: devices, history, media_history, roblox_history, roblox_games, youtube_videos, activity, commands, install_codes, checkins. `db/d1.json` has the database id. |
 | `tools/setup_db.py` | Creates the D1 database "cc" and applies the schema (safe to rerun). |
 | `tools/dev_server.py` | Local dev of the dashboard on prod data: http://localhost/for-fun/cc/. With `CC_LOCAL_API=http://127.0.0.1:8789` its `/api` goes to `local_api.mjs` instead. |
 | `tools/backup_db.py` | Downloads the whole D1 database (Cloudflare's SQL export, which works even when the daily read limit has run out) to `backups/cc-d1-<date>-<time>.sql` and loads it into `backups/cc.sqlite`. `backups/` is private data: mode 0600 and ignored by git. Cloudflare also keeps its own restore points (Time Travel, 7 days on the free plan). |

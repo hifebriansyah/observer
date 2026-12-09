@@ -62,9 +62,10 @@ function card(key, title, icon, color, group, rules) {
       <div class="fl-chips">${list(x).map((w) => `<span class="fl-chip mono">${esc(w)}</span>`).join('')}</div></div>`).join('')}</div>
   </section>`;
 }
-document.getElementById('lists').innerHTML = CATS.map((c) => card(c.key, c.label, c.icon, c.color, GROUP(c.key), RULES[c.key])).join('')
+const withChannels = (k) => (CHANNELS[k]?.length ? [...RULES[k], ['YouTube channels (any title; not Shorts)', CHANNELS[k]]] : RULES[k]);
+document.getElementById('lists').innerHTML = CATS.map((c) => card(c.key, c.label, c.icon, c.color, GROUP(c.key), withChannels(c.key))).join('')
   + card('search', 'Searches', 'search', 'var(--muted)', 'Behavior and Productivity', SEARCH_RULES);
-document.getElementById('order').textContent = 'Checked top to bottom: the first match wins, then title words can move a video.';
+document.getElementById('order').textContent = 'Checked top to bottom: the first match wins, then title words can move a video, and a listed YouTube channel last of all.';
 
 // ---- find: show only the chips (and cards) that have the text
 document.getElementById('find').addEventListener('input', (e) => {
@@ -80,26 +81,36 @@ document.getElementById('find').addEventListener('input', (e) => {
   });
 });
 
-// ---- check a title
-const HOW = { site: 'the site is', app: 'the app is', address: 'the address has', title: 'the title has' };
-function check() {
-  const title = document.getElementById('tTitle').value.trim();
-  const url = document.getElementById('tUrl').value.trim();
-  const app = document.getElementById('tApp').value.trim() || 'Chrome';
-  const out = document.getElementById('result');
-  if (!title && !url) { out.innerHTML = '<span class="muted">Type a title to see where it goes.</span>'; return; }
-  const full = url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? `https://${url}` : url;
-  const r = classify(app, title, full, '');
+// ---- check one text: an address when it looks like one, else as an app, a tab title, search words and a YouTube channel
+const HOW = { site: 'the site is', app: 'the app is', address: 'the address has', title: 'the title has', channel: 'the channel is' };
+const LOOKS_URL = /^(https?:\/\/)?(localhost|([\w-]+\.)+[a-z]{2,})(:\d+)?([/?#]\S*)?$/i;
+function verdict(as, r) {
   const c = CAT[r.cat];
-  const because = r.why.how ? `because ${HOW[r.why.how]} <b class="mono">${esc(r.why.text)}</b>` : 'no list matched';
-  const game = r.why.game ? `<div class="muted">Would be learning, but the title has the game word <b class="mono">${esc(r.why.game)}</b>.</div>` : '';
-  const q = title.replace(/\s-\s(Google Search|Penelusuran Google|YouTube|Search|Bing)$/i, '').replace(/^\(\d+\)\s*/, '');
+  const because = r.why.how ? `because ${HOW[r.why.how]} <b class="mono">${esc(r.why.text)}</b>` : '<span class="muted">no list has it</span>';
+  const game = r.why.game ? ` <span class="muted">(would be learning, but it has the game word <b class="mono">${esc(r.why.game)}</b>)</span>` : '';
+  return `<div class="fl-as">${esc(as)}</div><div class="fl-verdict"><span class="fl-dot" style="background:${c.color}"></span><b>${esc(c.label)}</b>
+    <span class="muted">${esc(GROUP(r.cat))}</span><span>${because}${game}</span></div>`;
+}
+function check() {
+  const v = document.getElementById('tText').value.trim();
+  const out = document.getElementById('result');
+  if (!v) { out.innerHTML = '<span class="muted">Type something to see where it goes.</span>'; return; }
+  if (LOOKS_URL.test(v)) {
+    const url = /^https?:\/\//i.test(v) ? v : `https://${v}`;
+    out.innerHTML = verdict('As an address', classify('Chrome', '', url, ''))
+      + (/youtube\.com\/(watch|shorts)/i.test(v) ? '<div></div><div class="muted">A video\'s channel is looked up by the server, so a listed channel can still move it on the Report.</div>' : '');
+    return;
+  }
+  const q = v.replace(/\s-\s(Google Search|Penelusuran Google|YouTube|Search|Bing)$/i, '').replace(/^\(\d+\)\s*/, '');
   const flag = flagOf(q);
   const search = flag ? `<span class="lvl lvl-4">negative: ${esc(flag)}</span>` : isPositive(q) ? '<span class="lvl lvl-b0">positive</span>' : '<span class="lvl lvl-b2">neither</span>';
-  out.innerHTML = `<div class="fl-verdict"><span class="fl-dot" style="background:${c.color}"></span><b>${esc(c.label)}</b>
-      <span class="muted">${esc(GROUP(r.cat))}</span><span>${because}</span></div>${game}
-    <div class="fl-verdict"><span class="muted">As search words:</span>${search}</div>`;
+  const ch = channelCat(v);
+  out.innerHTML = verdict('As an app', classify(v, '', '', ''))
+    + verdict('As a tab title', classify('Chrome', v, '', ''))
+    + `<div class="fl-as">As search words</div><div class="fl-verdict">${search}</div>`
+    + (ch ? verdict('As a YouTube channel', classify('Chrome', v, 'https://www.youtube.com/watch?v=x', '', v))
+      : '<div class="fl-as">As a YouTube channel</div><div class="fl-verdict muted">not in a channel list</div>');
 }
-['tTitle', 'tUrl', 'tApp'].forEach((id) => document.getElementById(id).addEventListener('input', check));
+document.getElementById('tText').addEventListener('input', check);
 check();
 if (window.lucide) lucide.createIcons();

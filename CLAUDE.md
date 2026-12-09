@@ -104,6 +104,9 @@ What counts:
   device, gadget, technology, invention) or cooking words (recipe, cook, cooking, baking, resep, masak, memasak, masakan; not
   "let him cook", which is slang; not mukbang or food reviews, which are watched for fun), and no game words (Roblox, Minecraft, Plane Crazy, Brookhaven, Rivals, Trailmakers…).
   Knowledge words only count for videos: a web page with "DIY" in its title stays where it is.
+- **YouTube channels** (`CHANNELS` in `web/rules.js`): a video from a listed channel goes to that channel's category whatever its title
+  says, so it is checked last and wins over title words; a Short stays short form. Learning: Nick's Kitchen (cooking). The
+  channel comes from the Worker's lookup of the video (or the tab title of a channel page); videos saved without their id have none.
 - **Socialize**: WhatsApp, Discord, Telegram, LINE, Messenger. More than 3 hours of it a day is rated Great, not Excellent.
 - **Positive searches**: searches (read the same way as negative searches, see Behavior) whose words have the study or knowledge
   words that make a video learning, or school words (sekolah, school, homework, kampus, university, kuliah, guru, teacher), and

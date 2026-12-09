@@ -221,7 +221,7 @@ async function sync(request, env, ctx) {
   const t = now();
   const db = env.DB;
   const stmts = [];
-  let robloxAt = -1, robloxPlace = "";
+  let robloxAt = -1, robloxPlace = "", videoAt = -1, videoId = "";
 
   for (const r of Array.isArray(body.results) ? body.results : []) {
     if (!r || !Number.isInteger(Number(r.id))) continue;
@@ -245,7 +245,7 @@ async function sync(request, env, ctx) {
   // sent in chunks of up to BACKLOG_MAX once the agent is back. Replayed at their own times through the same statements as a live
   // report, so the stretches come out as if every report had arrived. Times are the agent's clock, moved by its offset from ours.
   const bl = body.backlog && typeof body.backlog === "object" ? body.backlog : null;
-  const backlogPlaces = new Set();
+  const backlogPlaces = new Set(), backlogVideos = new Set();
   if (bl) {
     const skew = Number.isInteger(body.now) && Math.abs(t - body.now) < 86400 ? t - body.now : 0;
     const lo = t - BACKLOG_DAYS * 86400;
@@ -263,6 +263,7 @@ async function sync(request, env, ctx) {
       stmts.push(db.prepare(`UPDATE devices SET act_id = (SELECT MAX(id) FROM activity WHERE device = ?1), act_seen = ?2
           WHERE id = ?1 AND COALESCE(act_seen, 0) < ?2`).bind(id, to));
       if (a.place) backlogPlaces.add(a.place);
+      if (videoIdOf(a.url)) backlogVideos.add(videoIdOf(a.url));
     }
   }
 
@@ -304,7 +305,10 @@ async function sync(request, env, ctx) {
     }
     // Activity: what is in front. Browsers keep the tab title, Roblox the game; other apps keep only the app name.
     const a = activityOf(report);
-    if (a) stmts.push(...activityStmts(db, id, t, a, false));
+    if (a) {
+      stmts.push(...activityStmts(db, id, t, a, false));
+      if (videoIdOf(a.url)) { videoAt = stmts.length - 1; videoId = videoIdOf(a.url); }
+    }
     // The device row: the report, and the running stretch and session (the newest row of each, seen now).
     const ACT = "(SELECT MAX(id) FROM activity WHERE device = ?1)", RBX = "(SELECT MAX(id) FROM roblox_history WHERE device = ?1)";
     stmts.push(db.prepare(`INSERT INTO devices (id, name, first_seen, last_seen, remote_ip, report, start_apps, act_id, act_seen, rbx_id, rbx_seen)
@@ -329,6 +333,10 @@ async function sync(request, env, ctx) {
   // A new Roblox session started: look the game name up once (public Roblox API), without delaying the agent.
   if (robloxAt >= 0 && results[robloxAt].meta.changes) ctx.waitUntil(lookupGame(db, robloxPlace).catch((e) => console.error("roblox lookup", e)));
   for (const place of [...backlogPlaces].slice(0, 3)) ctx.waitUntil(lookupGame(db, place).catch((e) => console.error("roblox lookup", e)));
+  // A new stretch on a YouTube video: look its channel up once (rules.js can sort a video by channel).
+  const videos = new Set(backlogVideos);
+  if (videoAt >= 0 && results[videoAt].meta.changes) videos.add(videoId);
+  for (const vid of [...videos].slice(0, 10)) ctx.waitUntil(lookupVideo(db, vid).catch((e) => console.error("video lookup", e)));
 
   if (Math.random() < 0.01) {
     ctx.waitUntil(db.batch([
@@ -376,6 +384,22 @@ function activityOf(report) {
   return { app, detail: "", place: "", url: "" };
 }
 
+/** The YouTube video id in a saved address: youtube.com/watch?v=<id> or youtube.com/shorts/<id>; "" for anything else. */
+function videoIdOf(url) {
+  const m = /^https:\/\/(?:(?:www|m)\.)?youtube\.com\/(?:watch\?v=|shorts\/)([\w-]{11})(?:$|[/?])/.exec(String(url ?? ""));
+  return m ? m[1] : "";
+}
+/** Look a video's channel up once (YouTube's public oEmbed address, no key) and keep it in youtube_videos. A video YouTube has
+ * no answer for (removed, private) is kept with no channel, so it is not asked about again. */
+async function lookupVideo(db, vid) {
+  if (await db.prepare("SELECT 1 FROM youtube_videos WHERE video_id = ?").bind(vid).first()) return;
+  const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${vid}`)}`);
+  if (r.status >= 500 || r.status === 429) return;   // try again with the next report of it
+  const o = r.ok ? await r.json().catch(() => null) : null;
+  const channel = String(o?.author_name ?? "").trim().slice(0, 200);
+  const curl = /^https:\/\/www\.youtube\.com\/[\w@%./-]{1,200}$/.test(String(o?.author_url ?? "")) ? o.author_url : "";
+  await db.prepare("INSERT OR IGNORE INTO youtube_videos (video_id, channel, channel_url, fetched) VALUES (?, ?, ?, ?)").bind(vid, channel, curl, now()).run();
+}
 async function lookupGame(db, place) {
   if (await db.prepare("SELECT 1 FROM roblox_games WHERE place_id = ?").bind(place).first()) return;
   const get = async (u) => { const r = await fetch(u, { headers: { Accept: "application/json" } }); return r.ok ? r.json() : null; };
@@ -468,8 +492,10 @@ async function behavior(env, url, user) {
   const sel = devs.find((d) => d.id === asked) ?? devs[0];
   const device = sel?.id ?? "";
   const [acts, tracks, checks] = device ? await db.batch([
-    db.prepare(`SELECT a.id, a.app, a.detail, a.url, a.place_id, g.name, a.started, a.last_seen
+    db.prepare(`SELECT a.id, a.app, a.detail, a.url, a.place_id, g.name, a.started, a.last_seen, y.channel
         FROM activity a LEFT JOIN roblox_games g ON g.place_id = a.place_id
+          LEFT JOIN youtube_videos y ON y.video_id = CASE WHEN instr(a.url, 'youtube.com/watch?v=') THEN substr(a.url, instr(a.url, '?v=') + 3, 11)
+            WHEN instr(a.url, 'youtube.com/shorts/') THEN substr(a.url, instr(a.url, '/shorts/') + 8, 11) END
         WHERE a.device = ?1 AND (a.last_seen >= ?2 OR a.id = ?4) ORDER BY a.id LIMIT ?3`).bind(device, since, BEHAVIOR_MAX_ROWS + 1, sel.act_id ?? -1),
     db.prepare("SELECT ts, title, artist, app FROM media_history WHERE device = ? AND ts >= ? ORDER BY ts LIMIT 5000").bind(device, since),
     db.prepare("SELECT day, ts, status, chips, mood, school FROM checkins WHERE device = ? AND ts >= ? ORDER BY ts LIMIT 2000").bind(device, since),
@@ -479,7 +505,7 @@ async function behavior(env, url, user) {
     devices: devs.map((d) => ({ id: d.id, name: d.name, online: t - d.last_seen <= ONLINE_SECONDS })),
     truncated: acts.results.length > BEHAVIOR_MAX_ROWS,
     // Arrays, not objects: a month of stretches is thousands of rows.
-    activity: running(acts.results, sel?.act_id, sel?.act_seen).slice(0, BEHAVIOR_MAX_ROWS).map((a) => [a.app, a.detail, a.url, a.place_id ? (a.name || `Game ${a.place_id}`) : "", a.started, a.last_seen]),
+    activity: running(acts.results, sel?.act_id, sel?.act_seen).slice(0, BEHAVIOR_MAX_ROWS).map((a) => [a.app, a.detail, a.url, a.place_id ? (a.name || `Game ${a.place_id}`) : "", a.started, a.last_seen, a.channel || ""]),
     media: tracks.results.map((m) => [m.ts, m.title, m.artist, m.app]),
     checkin: !!sel?.checkin,
     checkins: checks.results.map((c) => [c.day, c.ts, c.status, c.chips ? c.chips.split(",") : [], c.mood, c.school]),

@@ -98,12 +98,12 @@ const dayStart = (ts) => { const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0)
 function analyze(data) {
   const since = data.since, end = data.now;
   const stretches = [];
-  for (const [app, detail, url, game, started, lastSeen] of data.activity) {
+  for (const [app, detail, url, game, started, lastSeen, channel] of data.activity) {
     const a = Math.max(started, since), b = Math.min(end, Math.max(lastSeen, started + MIN_STRETCH));
     if (b <= a) continue;
     // "(3) Title" is the unread count of the tab, not part of the title.
     const title = String(detail || '').replace(/^\(\d+\+?\)\s*/, '');
-    stretches.push({ app, detail: title, url, game, start: a, end: b, secs: b - a, ...classify(app, title, url || '', game || '') });
+    stretches.push({ app, detail: title, url, game, start: a, end: b, secs: b - a, ...classify(app, title, url || '', game || '', channel || '') });
   }
   const total = stretches.reduce((s, x) => s + x.secs, 0);
   const byCat = Object.fromEntries(CATS.map((c) => [c.key, 0]));

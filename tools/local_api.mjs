@@ -36,6 +36,9 @@ if (!cols.has("checkin")) sq.exec("ALTER TABLE devices ADD COLUMN checkin INTEGE
 sq.exec(`CREATE TABLE IF NOT EXISTS checkins (device TEXT NOT NULL, day TEXT NOT NULL, ts INTEGER NOT NULL, status TEXT NOT NULL,
   chips TEXT NOT NULL DEFAULT '', mood INTEGER, school TEXT NOT NULL DEFAULT '', PRIMARY KEY (device, ts))`);
 
+sq.exec(`CREATE TABLE IF NOT EXISTS youtube_videos (video_id TEXT PRIMARY KEY, channel TEXT NOT NULL DEFAULT '',
+  channel_url TEXT NOT NULL DEFAULT '', fetched INTEGER NOT NULL)`);
+
 // A D1-shaped wrapper: prepare().bind().all()/first()/run() and batch().
 const run = (s) => {
   const p = sq.prepare(s.sql);

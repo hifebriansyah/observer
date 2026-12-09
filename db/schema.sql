@@ -80,6 +80,15 @@ CREATE TABLE IF NOT EXISTS roblox_games (
   fetched INTEGER NOT NULL
 );
 
+-- The channel of each YouTube video (a watch page's v= or a Short's id), looked up once from YouTube's public oEmbed address,
+-- so the Report can sort a video by its channel. channel is '' when YouTube had no answer (removed or private video).
+CREATE TABLE IF NOT EXISTS youtube_videos (
+  video_id TEXT PRIMARY KEY,
+  channel TEXT NOT NULL DEFAULT '',
+  channel_url TEXT NOT NULL DEFAULT '',
+  fetched INTEGER NOT NULL
+);
+
 -- What was in front on each PC, one row per stretch: the app, plus the tab title for browsers or the game for Roblox
 -- (no window titles for other apps). A stretch continues while the same thing is reported again within 2 minutes. Kept forever.
 CREATE TABLE IF NOT EXISTS activity (
