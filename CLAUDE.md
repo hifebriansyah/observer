@@ -139,7 +139,7 @@ time).
   (Research measures the other way, by count: people average 47 seconds on one screen before switching, Gloria Mark, 2016–2020.)
 - **After bedtime**: bedtime is 23:00 (a constant; change it here and in the code together). Any category counts.
 - **Negative searches**: searches on Google, YouTube, Bing, DuckDuckGo and Tokopedia, read from the results page's tab title (the
-  address is saved without its query), whose words have, as whole words (English and Indonesian): brain rot slang (the same list
+  address is saved without its query, except a YouTube or Facebook video id), whose words have, as whole words (English and Indonesian): brain rot slang (the same list
   as short form titles), adult words (porn, sex, nude, hentai, bokep, bugil…), swearing (fuck, shit, bitch, kontol, bangsat…),
   gambling (judi, slot gacor, togel, casino…) or self-harm (suicide, bunuh diri…). Everyday words that are also insults
   ("anjing", "babi") are left out: "anjing lucu" is a cute dog. The same words again within 2 minutes are one search; Google's

@@ -300,14 +300,19 @@ async function sync(request, env, ctx) {
 
 const BROWSERS = [[/chrome/i, "Chrome", /\s-\sGoogle Chrome$/i], [/edge/i, "Edge", /\s-\sMicrosoft.{0,2}Edge$/i], [/firefox/i, "Firefox", /\s[-—]\sMozilla Firefox$/i],
   [/brave/i, "Brave", /\s-\sBrave$/i], [/opera/i, "Opera", /\s-\sOpera$/i], [/vivaldi/i, "Vivaldi", /\s-\sVivaldi$/i]];
-/** The page address the agent read from the address bar: http(s) only, no login, no query string or fragment (search words and tokens stay out). */
+// Query parameters that only name the page (a video id), kept so the link opens that page. Every other parameter is dropped.
+const KEEP_PARAMS = [[/^((www|m|music)\.)?youtube\.com$/i, /^\/watch\/?$/i, ["v"]], [/^((www|m|web)\.)?facebook\.com$/i, /^\/watch\/?$/i, ["v"]]];
+/** The page address the agent read from the address bar: http(s) only, no login, no fragment, and no query string (search words
+ * and tokens stay out) except a KEEP_PARAMS id that is only letters, digits, - and _. */
 function cleanUrl(raw) {
   const v = String(raw ?? "").trim();
   if (!v || /\s/.test(v)) return "";
   try {
     const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : `https://${v}`);
     if (u.protocol !== "http:" && u.protocol !== "https:") return "";
-    return (u.origin + u.pathname).slice(0, 300);
+    const keep = KEEP_PARAMS.find(([host, path]) => host.test(u.hostname) && path.test(u.pathname))?.[2] ?? [];
+    const q = keep.map((k) => [k, u.searchParams.get(k) ?? ""]).filter(([, x]) => /^[\w-]{1,64}$/.test(x));
+    return (u.origin + u.pathname + (q.length ? `?${new URLSearchParams(q)}` : "")).slice(0, 300);
   } catch { return ""; }
 }
 /** What is in front: {app, detail, place}. Tab title for browsers, the game for Roblox, the app name only for the rest. */
