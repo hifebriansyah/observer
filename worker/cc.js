@@ -200,12 +200,14 @@ function activityStmts(db, id, at, a, offline) {
       .bind(id, at, a.app, a.detail, a.place, ACTIVITY_GAP, a.url),
   ];
 }
-/** A media_history row when a different track starts playing (the same title, artist and app as the newest row is skipped). */
+/** A media_history row when a different track starts playing: skipped when the device's newest row is the same title, artist and
+ * app, or is not older than this one (an offline chunk sent again). It reads only that newest row, through the (device, ts) index:
+ * an OR around the index condition once made every track read the device's whole history (4 million rows a day). */
 function trackStmt(db, id, at, title, artist, app) {
   return db.prepare(`INSERT INTO media_history (device, ts, title, artist, app)
       SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
-        SELECT 1 FROM media_history WHERE device = ?1 AND (ts >= ?2 OR (title = ?3 AND artist = ?4 AND app = ?5
-          AND ts = (SELECT MAX(ts) FROM media_history WHERE device = ?1))))`)
+        SELECT 1 FROM (SELECT ts, title, artist, app FROM media_history WHERE device = ?1 ORDER BY ts DESC LIMIT 1) m
+        WHERE m.ts >= ?2 OR (m.title = ?3 AND m.artist = ?4 AND m.app = ?5))`)
     .bind(id, at, String(title).trim().slice(0, 200), String(artist ?? "").trim().slice(0, 200), String(app ?? "").trim().slice(0, 100));
 }
 async function sync(request, env, ctx) {
