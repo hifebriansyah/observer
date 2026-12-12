@@ -38,6 +38,7 @@ sq.exec(`CREATE TABLE IF NOT EXISTS checkins (device TEXT NOT NULL, day TEXT NOT
 
 sq.exec(`CREATE TABLE IF NOT EXISTS youtube_videos (video_id TEXT PRIMARY KEY, channel TEXT NOT NULL DEFAULT '',
   channel_url TEXT NOT NULL DEFAULT '', fetched INTEGER NOT NULL)`);
+sq.exec("CREATE INDEX IF NOT EXISTS activity_device_seen ON activity(device, last_seen)");
 
 // A D1-shaped wrapper: prepare().bind().all()/first()/run() and batch().
 const run = (s) => {

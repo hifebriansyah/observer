@@ -493,15 +493,19 @@ async function behavior(env, url, user) {
   const asked = String(url.searchParams.get("device") ?? "");
   const sel = devs.find((d) => d.id === asked) ?? devs[0];
   const device = sel?.id ?? "";
-  const [acts, tracks, checks] = device ? await db.batch([
-    db.prepare(`SELECT a.id, a.app, a.detail, a.url, a.place_id, g.name, a.started, a.last_seen, y.channel
+  // The period's stretches come by the (device, last_seen) index in its own order: an ORDER BY id would sort them in a temp
+  // table, which D1 counts as reading every row twice. The running stretch (its row's last_seen is stale until it ends) comes by id.
+  const ACT = `SELECT a.id, a.app, a.detail, a.url, a.place_id, g.name, a.started, a.last_seen, y.channel
         FROM activity a LEFT JOIN roblox_games g ON g.place_id = a.place_id
           LEFT JOIN youtube_videos y ON y.video_id = CASE WHEN instr(a.url, 'youtube.com/watch?v=') THEN substr(a.url, instr(a.url, '?v=') + 3, 11)
-            WHEN instr(a.url, 'youtube.com/shorts/') THEN substr(a.url, instr(a.url, '/shorts/') + 8, 11) END
-        WHERE a.device = ?1 AND (a.last_seen >= ?2 OR a.id = ?4) ORDER BY a.id LIMIT ?3`).bind(device, since, BEHAVIOR_MAX_ROWS + 1, sel.act_id ?? -1),
+            WHEN instr(a.url, 'youtube.com/shorts/') THEN substr(a.url, instr(a.url, '/shorts/') + 8, 11) END`;
+  const [period, run, tracks, checks] = device ? await db.batch([
+    db.prepare(`${ACT} WHERE a.device = ?1 AND a.last_seen >= ?2 ORDER BY a.last_seen LIMIT ?3`).bind(device, since, BEHAVIOR_MAX_ROWS + 1),
+    db.prepare(`${ACT} WHERE a.id = ?1 AND a.device = ?2`).bind(sel.act_id ?? -1, device),
     db.prepare("SELECT ts, title, artist, app FROM media_history WHERE device = ? AND ts >= ? ORDER BY ts LIMIT 5000").bind(device, since),
     db.prepare("SELECT day, ts, status, chips, mood, school FROM checkins WHERE device = ? AND ts >= ? ORDER BY ts LIMIT 2000").bind(device, since),
-  ]) : [{ results: [] }, { results: [] }, { results: [] }];
+  ]) : [{ results: [] }, { results: [] }, { results: [] }, { results: [] }];
+  const acts = { results: period.results.concat(run.results.filter((r) => !period.results.some((p) => p.id === r.id))).sort((x, y) => x.id - y.id) };
   return json({
     now: t, days, since, device, me: { email: user.email },
     devices: devs.map((d) => ({ id: d.id, name: d.name, online: t - d.last_seen <= ONLINE_SECONDS })),

@@ -102,6 +102,8 @@ CREATE TABLE IF NOT EXISTS activity (
   last_seen INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS activity_device ON activity(device, id);
+-- The brain rot page asks for one PC's stretches by period: without this it reads every stretch the PC ever saved.
+CREATE INDEX IF NOT EXISTS activity_device_seen ON activity(device, last_seen);
 
 -- Morning check-ins from the agent's window: one row per answer or skip. day is the PC's own day, which starts at 05:00
 -- (so 01:00 still belongs to the day before). status 'done' (chips, mood 1-5, optional school note) or 'skipped'.

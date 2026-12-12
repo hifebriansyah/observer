@@ -101,6 +101,10 @@ PC, so a report can be bookmarked, shared or opened in a new tab.
 - The Worker only hands out the rows (`GET /api/behavior?device=&days=`, at most 30 days and 50,000 stretches); the sorting and scoring
   happen in the browser. A rule change shows locally on reload; cc.situs.id needs `deploy_worker.py`, since `behavior.js` and `rules.js` are bundled into the Worker. On a Worker without that endpoint the page falls back to the
   dashboard's latest 30 stretches per PC and says so.
+- Reads: the stretches come through the `activity_device_seen` index (PC, end time), so a page open reads only the period's rows
+  (before, it read every stretch the PC ever saved). They are not sorted in SQL, since D1 counts a sort as reading every row
+  again; the Worker sorts them. For MFPC on 12 Dec 2026 one open read about 1,300 rows for 24 hours and 6,300 for 7 days, plus one
+  row per music track in the period (about 2,800 in 7 days).
 
 ## Remote control
 
