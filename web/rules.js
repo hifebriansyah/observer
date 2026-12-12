@@ -44,7 +44,7 @@ const GAME_APPS = /roblox|steam|epic games|minecraft|valorant|genshin|honkai|zen
 const CHAT_APPS = /whatsapp|discord|telegram|^line$|messenger|signal|wechat/i;
 const SHORT_APPS = /tiktok/i;
 const SOCIAL_APPS = /instagram|facebook|snapchat|threads|reddit|^x$/i;
-const VIDEO_APPS = /netflix|vlc|media player|movies & tv|mpc-hc|potplayer|disney|prime video|plex|stremio/i;
+const VIDEO_APPS = /netflix|vlc|media player|movies & tv|mpc-hc|potplayer|disney|prime video|plex|stremio|kodi/i;
 const WORK_APPS = /code|visual studio|cursor|windsurf|terminal|powershell|command prompt|windows command|word|excel|powerpoint|onenote|outlook|teams|slack|zoom|notion|obsidian|figma|photoshop|illustrator|premiere|davinci|blender|unity|godot|android studio|intellij|pycharm|webstorm|sublime|notepad\+\+|acrobat|libreoffice|anki|geogebra|matlab|rstudio|jupyter|github desktop|postman|dbeaver|putty|wsl|ubuntu|claude|chatgpt|canva|autocad|sketchup|krita|gimp|inkscape|audacity|fl studio|ableton|obs/i;
 
 // YouTube channels that decide a video's category, whatever its title says (exact channel names, any case). The Worker looks each

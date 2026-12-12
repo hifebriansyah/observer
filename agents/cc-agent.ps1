@@ -5,7 +5,7 @@
 # (close/open app, media keys), which it runs and answers at once. Once a minute a full sync sends the whole report and the runs.
 # WSL services and /var/www sites are added only if WSL is installed.
 $ErrorActionPreference = 'Continue'
-$AgentVersion = 'win-3.2'
+$AgentVersion = 'win-3.3'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Cfg = Get-Content (Join-Path $Dir 'config.json') -Raw | ConvertFrom-Json
@@ -216,6 +216,84 @@ function Get-Roblox {
     }
     return $script:RbxCache
   } catch { Write-Log "roblox: $_"; $script:RbxDbg.error = "$_"; return $null }
+}
+
+# Kodi: what it plays. Kodi does not tell Windows (the media session above), so ask Kodi itself: its JSON-RPC web API when
+# "Allow remote control via HTTP" is on (Settings > Services > Control, port 8080: real titles and paused or playing), else its
+# log, which names every file it opens (VideoPlayer::OpenFile) and closes; the title then comes from the file name.
+# Only while Kodi runs. A failed web API call is tried again after 5 minutes, so a Kodi without it costs nothing.
+$script:KodiPos = @{}; $script:KodiFile = $null; $script:KodiLog = $null; $script:KodiRpcAt = [datetime]::MinValue; $script:KodiDbg = $null
+function Read-NewText($path, [hashtable]$posTable) {
+  $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+  try {
+    $len = $fs.Length
+    $pos = [long]0; if ($posTable.ContainsKey($path)) { $pos = [long]$posTable[$path] }
+    if ($len -lt $pos) { $pos = 0 }
+    if ($len -eq $pos) { return '' }
+    $n = [int][Math]::Min($len - $pos, 16MB)
+    [void]$fs.Seek($pos, 'Begin')
+    $buf = New-Object byte[] $n; $got = $fs.Read($buf, 0, $n)
+    $txt = [Text.Encoding]::UTF8.GetString($buf, 0, $got)
+  } finally { $fs.Dispose() }
+  $cut = $txt.LastIndexOf("`n")
+  if ($cut -lt 0) { return '' }
+  $txt = $txt.Substring(0, $cut + 1)
+  $posTable[$path] = $pos + [Text.Encoding]::UTF8.GetByteCount($txt)
+  return $txt
+}
+function Get-KodiTitle($file) {
+  $f = "$file" -replace '[?#].*$', ''
+  $name = ($f -split '[\\/]' | Where-Object { $_ } | Select-Object -Last 1)
+  try { $name = [Uri]::UnescapeDataString($name) } catch {}
+  if (-not $name -or $name -match '^(index|master|playlist|manifest|video|stream)?\.(m3u8|mpd|ts)$') {
+    $h = if ($f -match '^\w+://([^/:]+)') { $Matches[1] } else { 'Kodi' }
+    return "Stream ($h)"
+  }
+  $name = $name -replace '\.[A-Za-z0-9]{2,4}$', '' -replace '[._]+', ' '
+  $name = $name -replace '(?i)\s*[\[(]?\b(2160p|1080p|720p|480p|4k|uhd|hdr|x26[45]|h ?26[45]|hevc|web[- ]?dl|webrip|bluray|brrip|dvdrip|hdtv|aac|ddp?5 1|10bit)\b.*$', ''
+  $name = ($name -replace '\s+', ' ').Trim()
+  if ($name -match '^(.*?)\s*[\[(]?((19|20)\d\d)[\])]?$' -and $Matches[1]) { $name = "$($Matches[1]) ($($Matches[2]))" }
+  return $name
+}
+function Get-Kodi {
+  try {
+    $p = @(Get-Process -Name 'kodi' -ErrorAction SilentlyContinue)
+    if (-not $p.Count) { $script:KodiFile = $null; $script:KodiDbg = $null; return $null }
+    $script:KodiDbg = @{ running = $true }
+    if ((Get-Date) -ge $script:KodiRpcAt) {
+      try {
+        $rpc = { param($method, $params) $b = @{ jsonrpc = '2.0'; id = 1; method = $method }; if ($params) { $b.params = $params }
+          Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8080/jsonrpc' -Body ($b | ConvertTo-Json -Depth 4 -Compress) -ContentType 'application/json' -TimeoutSec 1 }
+        $pl = @((& $rpc 'Player.GetActivePlayers' $null).result | Where-Object { $_ -and $_.type -ne 'picture' })
+        $script:KodiDbg.rpc = 'ok'
+        if (-not $pl.Count) { return $null }
+        $pid0 = $pl[0].playerid
+        $it = (& $rpc 'Player.GetItem' @{ playerid = $pid0; properties = @('title', 'showtitle', 'season', 'episode', 'year', 'artist', 'file') }).result.item
+        $sp = (& $rpc 'Player.GetProperties' @{ playerid = $pid0; properties = @('speed') }).result.speed
+        $title = if ($it.title) { "$($it.title)" } elseif ($it.label) { "$($it.label)" } else { Get-KodiTitle $it.file }
+        $artist = ''
+        if ($it.showtitle) { $artist = "$($it.showtitle)"; if ($it.season -ge 0 -and $it.episode -ge 0) { $artist += (' S{0:D2}E{1:D2}' -f [int]$it.season, [int]$it.episode) } }
+        elseif (@($it.artist).Count) { $artist = (@($it.artist) -join ', ') }
+        elseif ($it.year -gt 0) { $title = "$title ($($it.year))" }
+        return @{ title = $title; artist = $artist; album = ''; app = 'Kodi'; playing = ($sp -ne 0) }
+      } catch { $script:KodiRpcAt = (Get-Date).AddMinutes(5); $script:KodiDbg.rpc = 'off' }
+    }
+    if (-not $script:KodiLog -or -not (Test-Path $script:KodiLog)) {
+      $script:KodiLog = @((Join-Path $env:APPDATA 'Kodi\kodi.log')) + @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Packages') -Filter 'XBMCFoundation.Kodi_*' -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path $_.FullName 'LocalCache\Roaming\Kodi\kodi.log' }) | Where-Object { Test-Path $_ } | Select-Object -First 1
+      $script:KodiPos = @{}; $script:KodiFile = $null
+    }
+    $script:KodiDbg.log = [bool]$script:KodiLog
+    if (-not $script:KodiLog) { return $null }
+    $txt = Read-NewText $script:KodiLog $script:KodiPos
+    foreach ($m in [regex]::Matches($txt, '(?m)^.*?(?:Video|PA)Player::(OpenFile|CloseFile)(?:\(\))?:?\s*(.*?)\s*$')) {
+      if ($m.Groups[1].Value -eq 'OpenFile' -and $m.Groups[2].Value) { $script:KodiFile = $m.Groups[2].Value } else { $script:KodiFile = $null }
+      $line = $m.Value; if ($line.Length -gt 220) { $line = $line.Substring(0, 220) }
+      $script:KodiDbg.sample = $line -replace '(?i)([?&](token|key|auth|sig|signature|password|pass)=)[^&\s]+', '$1x'
+    }
+    if ($script:KodiFile) { $script:KodiDbg.file = [bool]$true; return @{ title = (Get-KodiTitle $script:KodiFile); artist = ''; album = ''; app = 'Kodi'; playing = $true } }
+    return $null
+  } catch { Write-Log "kodi: $_"; return $null }
 }
 
 function Invoke-MediaKey($what) {
@@ -783,7 +861,8 @@ function New-Report {
   $scr = Get-ScreenState
   $script:ScreenNow = $scr
   if ($scr) { $r.screen = $scr } else { $f = Get-Focus; if ($f) { $r.focus = $f } }
-  $m = Get-Media; if ($m) { $r.media = $m }
+  $k = Get-Kodi; if ($k) { $r.media = $k } else { $m = Get-Media; if ($m) { $r.media = $m } }
+  if ($script:KodiDbg) { $r.kodi_debug = $script:KodiDbg }
   $rb = Get-Roblox; if ($rb -and -not $scr) { $r.roblox = $rb }   # still read, so the log position keeps up
   if ($script:RbxDbg) { $r.roblox_debug = $script:RbxDbg }
   $w = Get-WslStatus
