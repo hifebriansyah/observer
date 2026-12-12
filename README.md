@@ -27,7 +27,7 @@ the first 8 matches, and typing narrows them. An offline card has a dashed borde
 ## What it shows per PC
 
 - Online / offline and last seen (online = synced within 90 seconds; a full sync comes every minute)
-- Focused app and window title, open apps, now-playing media (title, artist, app, playing or paused)
+- Focused app and window title (for Roblox, whose window is only "Roblox", the game being played), open apps, now-playing media (title, artist, app, playing or paused). A stretch or game shows as "now" when seen in the last 90 seconds (`LIVE_SECONDS`), since win-3.2 sends them once a minute
 - Health: CPU, memory, every fixed disk, battery, uptime, LAN IP, OS
 - CPU temperature: the hottest ACPI thermal zone that changes (a firmware sensor near the CPU, not per core; readable without admin)
 - NVIDIA GPU temperature, load and memory via `nvidia-smi` (every 60 seconds, since each query can wake a laptop GPU)

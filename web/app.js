@@ -3,6 +3,7 @@ const API = 'api'; // relative: /api on cc.situs.id, /for-fun/cc/api on local Ap
 window.CC_LOCAL = true; // the Worker only serves this page to the owner
 const POLL_MS = 5000;
 const MAX_ITEMS = 8;  // newest items shown per list on a card
+const LIVE_SECONDS = 90; // a stretch or game counts as "now" within this (agents from win-3.2 send the stretches once a minute)
 const BROWSER_APPS = new Set(['Chrome', 'Edge', 'Firefox', 'Brave', 'Opera', 'Vivaldi']); // the names the Worker gives browser stretches
 let devicesById = {};
 let fastUntil = 0;   // poll every second for a while after sending a command
@@ -133,9 +134,13 @@ function card(d, now) {
       `<li class="li"><span class="v" title="${esc([x.title, x.artist, x.app].filter(Boolean).join(' · '))}">${esc(x.title)}${x.artist ? ` · ${esc(x.artist)}` : ''}${x.app ? ` <span class="muted">(${esc(x.app)})</span>` : ''}</span><span class="r">${ago(x.ts, now)}</span></li>`).join('')}</ul></div>` : ''}</section>`;
 
   // What is in front now, open apps, the recent stretches ("what they used") and Roblox games.
+  // Roblox's window title is only "Roblox": while it is in front, show the game being played instead.
+  const place = /roblox/i.test(r.focus?.app || '') && r.roblox?.place_id ? String(r.roblox.place_id) : '';
+  const game = place ? ((d.roblox_history || []).find((x) => String(x.place_id) === place)?.name || `Game ${place}`) : '';
+  const focusSub = game || r.focus?.title || '';
   const focusNow = d.online
     ? (r.screen ? `<div><div class="focus-app">${r.screen === 'locked' ? 'Locked' : 'Screen off'}</div><div class="focus-sub">Not counted as screen time</div></div>`
-      : r.focus?.app ? `<div><div class="focus-app">${esc(r.focus.app)}</div>${r.focus.title ? `<div class="focus-sub" title="${esc(r.focus.title)}">${esc(r.focus.title)}</div>` : ''}</div>` : '<p class="none">Nothing in front</p>')
+      : r.focus?.app ? `<div><div class="focus-app">${esc(r.focus.app)}</div>${focusSub ? `<div class="focus-sub" title="${esc(focusSub)}">${esc(focusSub)}</div>` : ''}</div>` : '<p class="none">Nothing in front</p>')
     : `<div><div class="focus-app">Sleeping or powered off</div>${r.focus?.app ? `<div class="focus-sub">Last app: ${esc(r.focus.app)}${r.focus.title ? ` — ${esc(r.focus.title)}` : ''}</div>` : ''}</div>`;
   const appList = d.online ? (r.apps || []).map((a) => (typeof a === 'string' ? { name: a } : a)) : [];
   const openBtn = ctl && (d.start_apps || []).length
@@ -154,7 +159,7 @@ function card(d, now) {
   // Recent stretches, shown twice: Recent apps by app name, and Recent browser tabs with each tab.
   const all = d.activity || [];
   const stretchRow = (x, label, first = x === all[0]) => {
-    const isLive = first && now - x.last_seen < 60;
+    const isLive = first && now - x.last_seen < LIVE_SECONDS;
     const len = x.last_seen - x.started < 60 ? Math.max(10, x.last_seen - x.started) + 's' : duration(x.last_seen - x.started);
     const text = /^https?:\/\//.test(x.url || '') ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="${esc(x.url)}">${label}</a>` : `<span>${label}</span>`;
     return `<li class="li"><span class="v">${text}</span><span class="r ${isLive ? 'live' : ''}">${len} · ${isLive ? 'now' : ago(x.started, now)}</span></li>`;
@@ -178,7 +183,7 @@ function card(d, now) {
   const games = (d.roblox_history || []).slice(0, MAX_ITEMS);
   const roblox = games.length ? `<div class="part"><h3>Recent Roblox games</h3><ul class="list">${
     games.map((x, i) => {
-      const isLive = i === 0 && now - x.last_seen < 60;
+      const isLive = i === 0 && now - x.last_seen < LIVE_SECONDS;
       return `<li class="li"><span class="v">${esc(x.name || 'Game ' + x.place_id)}</span><span class="r ${isLive ? 'live' : ''}">${isLive ? 'playing now' : `${duration(Math.max(60, x.last_seen - x.started))} · ${ago(x.started, now)}`}</span></li>`;
     }).join('')}</ul></div>` : '';
   const focus = `<section class="box"><div class="part"><h3>Focus</h3>${focusNow}</div>${apps}${recent}${browser}${roblox}</section>`;
