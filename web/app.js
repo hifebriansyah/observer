@@ -137,7 +137,10 @@ function card(d, now) {
   // Roblox's window title is only "Roblox": while it is in front, show the game being played instead.
   const place = /roblox/i.test(r.focus?.app || '') && r.roblox?.place_id ? String(r.roblox.place_id) : '';
   const game = place ? ((d.roblox_history || []).find((x) => String(x.place_id) === place)?.name || `Game ${place}`) : '';
-  const focusSub = game || r.focus?.title || '';
+  // Kodi's window title is only "Kodi" too: show what it plays (the agent reads it from Kodi, win-3.3).
+  const kodi = /kodi/i.test(r.focus?.app || '') && r.media?.app === 'Kodi' && r.media.title
+    ? r.media.title + (r.media.artist ? ` · ${r.media.artist}` : '') : '';
+  const focusSub = game || kodi || r.focus?.title || '';
   const focusNow = d.online
     ? (r.screen ? `<div><div class="focus-app">${r.screen === 'locked' ? 'Locked' : 'Screen off'}</div><div class="focus-sub">Not counted as screen time</div></div>`
       : r.focus?.app ? `<div><div class="focus-app">${esc(r.focus.app)}</div>${focusSub ? `<div class="focus-sub" title="${esc(focusSub)}">${esc(focusSub)}</div>` : ''}</div>` : '<p class="none">Nothing in front</p>')
