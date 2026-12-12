@@ -1,4 +1,5 @@
-// cc.situs.id: the command center. Windows PCs run an agent (agents/cc-agent.ps1) that syncs here every 10 seconds;
+// cc.situs.id: the command center. Windows PCs run an agent (agents/cc-agent.ps1) that pings here every 10 seconds and
+// syncs fully every minute (syncV2);
 // the owner watches and controls them from the dashboard (web/).
 //
 //   GET  /                       dashboard            owner (situs.id Google sign-in + OWNER_EMAILS); else to the sign-in page
@@ -37,8 +38,10 @@ const ORIGIN = "https://cc.situs.id";
 const AGENT_VERSION = /\$AgentVersion = '([^']+)'/.exec(AGENT)?.[1] ?? "";  // agents running another version update themselves
 const LOGIN = `https://auth.situs.id/login?return=${encodeURIComponent(ORIGIN + "/")}`;
 const SESSION = "situs_session";
-const SYNC_SECONDS = 10;         // how often agents sync
-const ONLINE_SECONDS = 45;       // "online" = synced within this window
+const SYNC_SECONDS = 10;         // how often agents sync (from win-3.2: how often they look, and send a light ping)
+const FULL_SECONDS = 60;         // from win-3.2: the full report and the minute's runs (stretches, tracks, Roblox) this often
+const ONLINE_SECONDS = 90;       // "online" = synced within this window (a full sync comes every minute)
+const LIVE_KEYS = ["focus", "media", "apps", "screen", "roblox"]; // the report's live part, sent by win-3.2 only when it changes
 const HISTORY_EVERY = 60;        // one history row a minute per device
 const KEEP_SECONDS = 86400;      // history and commands are kept 24 hours
 const ROBLOX_SESSION_GAP = 300;  // the same game reported again within 5 minutes is one session
@@ -210,21 +213,9 @@ function trackStmt(db, id, at, title, artist, app) {
         WHERE m.ts >= ?2 OR (m.title = ?3 AND m.artist = ?4 AND m.app = ?5))`)
     .bind(id, at, String(title).trim().slice(0, 200), String(artist ?? "").trim().slice(0, 200), String(app ?? "").trim().slice(0, 100));
 }
-async function sync(request, env, ctx) {
-  const ip = request.headers.get("CF-Connecting-IP") || "";
-  const auth = request.headers.get("Authorization") || "";
-  if (!(await sameSecret(auth.replace(/^Bearer\s+/i, ""), env.AGENT_KEY))) {
-    await limited(env, `agent:${ip}`);
-    return json({ error: "bad key" }, 401);
-  }
-  const body = await readJson(request);
-  const id = String(body.id ?? "");
-  if (!ID_RE.test(id)) return json({ error: "invalid id" }, 400);
-  const t = now();
-  const db = env.DB;
+/** Command results and morning check-ins from the agent (both protocols). */
+function inboxStmts(db, id, t, body) {
   const stmts = [];
-  let robloxAt = -1, robloxPlace = "", videoAt = -1, videoId = "";
-
   for (const r of Array.isArray(body.results) ? body.results : []) {
     if (!r || !Number.isInteger(Number(r.id))) continue;
     stmts.push(db.prepare("UPDATE commands SET status = ?, result = ?, done_at = ? WHERE id = ? AND device = ? AND status = 'sent'")
@@ -242,6 +233,25 @@ async function sync(request, env, ctx) {
     stmts.push(db.prepare("INSERT OR IGNORE INTO checkins (device, day, ts, status, chips, mood, school) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .bind(id, day, ts, status, [...new Set(chips)].join(","), mood, school));
   }
+  return stmts;
+}
+async function sync(request, env, ctx) {
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  const auth = request.headers.get("Authorization") || "";
+  if (!(await sameSecret(auth.replace(/^Bearer\s+/i, ""), env.AGENT_KEY))) {
+    await limited(env, `agent:${ip}`);
+    return json({ error: "bad key" }, 401);
+  }
+  const body = await readJson(request);
+  const id = String(body.id ?? "");
+  if (!ID_RE.test(id)) return json({ error: "invalid id" }, 400);
+  const t = now();
+  const db = env.DB;
+  const stmts = [];
+  let robloxAt = -1, robloxPlace = "", videoAt = -1, videoId = "";
+
+  if (body.v === 2) return await syncV2(env, ctx, body, id, t, ip);
+  stmts.push(...inboxStmts(db, id, t, body));
 
   // The offline backlog: what was in front while syncs failed (runs of the same thing, oldest first) and the tracks that started,
   // sent in chunks of up to BACKLOG_MAX once the agent is back. Replayed at their own times through the same statements as a live
@@ -340,15 +350,142 @@ async function sync(request, env, ctx) {
   if (videoAt >= 0 && results[videoAt].meta.changes) videos.add(videoId);
   for (const vid of [...videos].slice(0, 10)) ctx.waitUntil(lookupVideo(db, vid).catch((e) => console.error("video lookup", e)));
 
-  if (Math.random() < 0.01) {
-    ctx.waitUntil(db.batch([
-      db.prepare("DELETE FROM history WHERE device IN (SELECT id FROM devices) AND ts < ?").bind(t - KEEP_SECONDS),
-      db.prepare("DELETE FROM commands WHERE created < ?").bind(t - KEEP_SECONDS),
-      db.prepare("DELETE FROM install_codes WHERE expires < ?").bind(t - KEEP_SECONDS),
-    ]));
-  }
+  if (Math.random() < 0.01) ctx.waitUntil(cleanup(db, t));
   // checkins_ok: the check-ins in this request are stored, so the agent can forget them.
   return json({ commands, interval: SYNC_SECONDS, agent: AGENT_VERSION, checkin, checkins_ok: true, backlog_ok: !!bl });
+}
+
+/** History and commands older than KEEP_SECONDS, and expired install codes. */
+const cleanup = (db, t) => db.batch([
+  db.prepare("DELETE FROM history WHERE device IN (SELECT id FROM devices) AND ts < ?").bind(t - KEEP_SECONDS),
+  db.prepare("DELETE FROM commands WHERE created < ?").bind(t - KEEP_SECONDS),
+  db.prepare("DELETE FROM install_codes WHERE expires < ?").bind(t - KEEP_SECONDS),
+]);
+
+/** Sync from agent win-3.2 on (body.v = 2). The agent looks every SYNC_SECONDS and keeps what was in front, the tracks and the
+ * Roblox sessions as runs (its backlog); D1 sees two kinds of request:
+ * - a light ping every SYNC_SECONDS: only the live part of the report (LIVE_KEYS) when it changed, patched into the device row
+ *   (1 row read, 1 written), else nothing but the look for pending commands (0 rows read when there are none);
+ * - a full sync every FULL_SECONDS (more often while it catches up after an outage): the whole report, one history row, and the
+ *   runs, written as finished rows. Only the stretch and session already running in D1 (read once, with the device row) can be
+ *   continued or closed, so a Short watched inside one minute costs 3 rows written (row and two indexes) and no reads. */
+async function syncV2(env, ctx, body, id, t, ip) {
+  const db = env.DB;
+  const stmts = inboxStmts(db, id, t, body);
+  const pendingSql = "SELECT id, action, arg FROM commands WHERE device = ? AND status = 'pending' ORDER BY id";
+  const report = body.report && typeof body.report === "object" ? body.report : null;
+
+  if (!report) {
+    const live = body.live && typeof body.live === "object" ? body.live : null;
+    if (live) {
+      const patch = Object.fromEntries(LIVE_KEYS.map((k) => [k, live[k] ?? null]));   // null: json_patch removes the key
+      stmts.push(db.prepare("UPDATE devices SET report = json_patch(COALESCE(report, '{}'), ?2), last_seen = ?3, remote_ip = ?4 WHERE id = ?1")
+        .bind(id, JSON.stringify(patch), t, ip));
+    }
+    stmts.push(db.prepare(pendingSql).bind(id));
+    const res = await db.batch(stmts);
+    const cmds = res[res.length - 1].results;
+    if (cmds.length) {
+      await db.prepare("UPDATE commands SET status = 'sent', sent_at = ? WHERE device = ? AND status = 'pending' AND id <= ?")
+        .bind(t, id, cmds[cmds.length - 1].id).run();
+    }
+    return json({ commands: cmds.map((c) => ({ id: c.id, action: c.action, arg: c.arg })), interval: SYNC_SECONDS, full: FULL_SECONDS,
+      agent: AGENT_VERSION, checkins_ok: true });
+  }
+
+  const pre = await db.prepare(`SELECT d.act_id, d.act_seen, d.rbx_id, d.rbx_seen, d.checkin,
+      a.app, a.detail, a.place_id, a.url, a.last_seen AS act_last, h.place_id AS rbx_place, h.last_seen AS rbx_last
+      FROM devices d LEFT JOIN activity a ON a.id = d.act_id LEFT JOIN roblox_history h ON h.id = d.rbx_id WHERE d.id = ?`).bind(id).first();
+
+  // The runs, at our clock (the agent's moved by its offset from ours), oldest first.
+  const bl = body.backlog && typeof body.backlog === "object" ? body.backlog : {};
+  const skew = Number.isInteger(body.now) && Math.abs(t - body.now) < 86400 ? t - body.now : 0;
+  const lo = t - BACKLOG_DAYS * 86400;
+  const at = (v) => { const x = Number(v); return Number.isInteger(x) && x + skew >= lo && x + skew <= t ? x + skew : null; };
+  const list = (k) => (Array.isArray(bl[k]) ? bl[k] : []).slice(0, BACKLOG_MAX);
+  const places = new Set(), videos = new Set();
+
+  for (const r of list("tracks")) {
+    const ts = at(r?.ts);
+    if (ts !== null && typeof r.title === "string" && r.title.trim()) stmts.push(trackStmt(db, id, ts, r.title, r.artist, r.app));
+  }
+
+  // Stretches. cur is the running one: the device row's (existing) or the newest of this sync.
+  const sameAct = (x, y) => x.app === y.app && x.detail === y.detail && x.place === y.place && x.url === y.url;
+  let cur = pre?.act_id != null && pre.app != null
+    ? { a: { app: pre.app, detail: pre.detail, place: pre.place_id, url: pre.url }, seen: pre.act_seen ?? pre.act_last, last: pre.act_last, id: pre.act_id }
+    : null;
+  const actRow = (c, last) => db.prepare("INSERT INTO activity (device, app, detail, place_id, url, started, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, c.a.app, c.a.detail, c.a.place, c.a.url, c.from, last);
+  let actNew = false;
+  const endAct = (c) => {
+    if (!c) return;
+    if (c.id != null) { if (c.seen > c.last) stmts.push(db.prepare("UPDATE activity SET last_seen = ? WHERE id = ?").bind(c.seen, c.id)); }
+    else stmts.push(actRow(c, c.seen));
+  };
+  for (const r of list("acts")) {
+    let from = at(r?.from), to = at(r?.to);
+    if (from === null || to === null || to < from || (cur && to <= cur.seen)) continue;   // already written (a chunk sent again)
+    const a = activityOf({ focus: { app: r.app, title: r.title, url: r.url }, roblox: { place_id: r.place } });
+    if (!a) continue;
+    if (cur && sameAct(cur.a, a) && from - cur.seen <= ACTIVITY_GAP) { cur.seen = to; continue; }
+    if (cur) from = Math.max(from, cur.seen);
+    endAct(cur);
+    cur = { a, from, seen: to };
+    if (videoIdOf(a.url)) videos.add(videoIdOf(a.url));
+  }
+  if (cur && cur.id == null) { stmts.push(actRow(cur, cur.from)); actNew = true; }   // the running one: its end time lives on the device row
+
+  // Roblox sessions, the same way (a gap under ROBLOX_SESSION_GAP on the same game is one session).
+  let rb = pre?.rbx_id != null && pre.rbx_place != null ? { place: pre.rbx_place, seen: pre.rbx_seen ?? pre.rbx_last, last: pre.rbx_last, id: pre.rbx_id } : null;
+  const rbRow = (c, last) => db.prepare("INSERT INTO roblox_history (device, place_id, started, last_seen) VALUES (?, ?, ?, ?)").bind(id, c.place, c.from, last);
+  let rbNew = false;
+  for (const r of list("rbx")) {
+    let from = at(r?.from), to = at(r?.to);
+    const place = String(r?.place ?? "");
+    if (from === null || to === null || to < from || !/^\d{1,15}$/.test(place) || (rb && to <= rb.seen)) continue;
+    if (rb && rb.place === place && from - rb.seen <= ROBLOX_SESSION_GAP) { rb.seen = to; continue; }
+    if (rb) {
+      from = Math.max(from, rb.seen);
+      if (rb.id != null) { if (rb.seen > rb.last) stmts.push(db.prepare("UPDATE roblox_history SET last_seen = ? WHERE id = ?").bind(rb.seen, rb.id)); }
+      else stmts.push(rbRow(rb, rb.seen));
+    }
+    rb = { place, from, seen: to };
+    places.add(place);
+  }
+  if (rb && rb.id == null) { stmts.push(rbRow(rb, rb.from)); rbNew = true; }
+
+  const memPct = report.mem?.total > 0 ? Math.round(1000 * report.mem.used / report.mem.total) / 10 : null;
+  const gpuTemps = (Array.isArray(report.gpus) ? report.gpus : []).map((g) => g?.temp).filter((v) => typeof v === "number");
+  stmts.push(db.prepare(`INSERT INTO history (device, ts, cpu, mem, temp, gpu_temp)
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (SELECT 1 FROM history WHERE device = ?1 AND ts > ?2 - ?7)`)
+    .bind(id, t, num(report.cpu), memPct, mainTemp(report), gpuTemps.length ? Math.max(...gpuTemps) : null, HISTORY_EVERY - 5));
+
+  const name = String(report.name || report.hostname || id).trim().slice(0, 64) || id;
+  const startApps = Array.isArray(body.start_apps)
+    ? JSON.stringify(body.start_apps.filter((a) => a && typeof a.id === "string" && typeof a.name === "string").slice(0, 2000)
+        .map((a) => ({ id: a.id.slice(0, 300), name: a.name.slice(0, 200) })))
+    : null;
+  stmts.push(db.prepare(`INSERT INTO devices (id, name, first_seen, last_seen, remote_ip, report, start_apps, act_id, act_seen, rbx_id, rbx_seen)
+      VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6,
+        CASE WHEN ?8 THEN (SELECT MAX(id) FROM activity WHERE device = ?1) ELSE ?7 END, ?9,
+        CASE WHEN ?11 THEN (SELECT MAX(id) FROM roblox_history WHERE device = ?1) ELSE ?10 END, ?12)
+      ON CONFLICT(id) DO UPDATE SET last_seen = ?3, remote_ip = ?4, report = ?5, start_apps = COALESCE(?6, start_apps),
+        act_id = excluded.act_id, act_seen = excluded.act_seen, rbx_id = excluded.rbx_id, rbx_seen = excluded.rbx_seen`)
+    .bind(id, name, t, ip, JSON.stringify(report), startApps,
+      cur?.id ?? null, actNew ? 1 : 0, cur?.seen ?? null, rb?.id ?? null, rbNew ? 1 : 0, rb?.seen ?? null));
+
+  stmts.push(expireStmt(db, t));
+  stmts.push(db.prepare(pendingSql).bind(id));
+  stmts.push(db.prepare("UPDATE commands SET status = 'sent', sent_at = ? WHERE device = ? AND status = 'pending'").bind(t, id));
+  const results = await db.batch(stmts);
+  const commands = results[results.length - 2].results.map((c) => ({ id: c.id, action: c.action, arg: c.arg }));
+
+  for (const place of [...places].slice(0, 3)) ctx.waitUntil(lookupGame(db, place).catch((e) => console.error("roblox lookup", e)));
+  for (const vid of [...videos].slice(0, 10)) ctx.waitUntil(lookupVideo(db, vid).catch((e) => console.error("video lookup", e)));
+  if (Math.random() < 0.05) ctx.waitUntil(cleanup(db, t));
+  return json({ commands, interval: SYNC_SECONDS, full: FULL_SECONDS, agent: AGENT_VERSION, checkin: !!pre?.checkin,
+    checkins_ok: true, backlog_ok: true });
 }
 
 const BROWSERS = [[/chrome/i, "Chrome", /\s-\sGoogle Chrome$/i], [/edge/i, "Edge", /\s-\sMicrosoft.{0,2}Edge$/i], [/firefox/i, "Firefox", /\s[-—]\sMozilla Firefox$/i],

@@ -30,7 +30,8 @@ How the time is counted:
 - Times are the browser's local time. Only time with something in front while someone is logged in counts, and (from agent
   `win-2.9`) not while the PC is locked or the screen is off. A screen turned off with its own button is not seen; a lock shorter
   than 2 minutes on the same tab can still be counted, since the same tab within 2 minutes is one stretch. From agent `win-3.1`
-  time without internet counts too: the agent keeps it and sends it when it is back (README, Offline backlog).
+  time without internet counts too: the agent keeps it and sends it when it is back (README, Sync, live ping and backlog). From
+  `win-3.2` the agent still looks every 10 seconds but sends the stretches once a minute, so the page runs up to a minute behind.
 - Boundaries: "≤ 1h" means up to and including 1 hour; the next level starts above it.
 
 ## Time based: entertainment (more time is worse)

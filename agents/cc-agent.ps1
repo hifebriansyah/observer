@@ -1,10 +1,11 @@
 # Command center agent for Windows (PowerShell 5.1+).
 # Runs in the user's logged-in session so it can see the focused window and media.
-# Syncs with cc.situs.id every 10 seconds: sends its report, receives commands (close/open app, media keys),
-# runs them and sends the results back at once.
+# Looks every 10 seconds and keeps what was in front, the tracks and the Roblox games as runs (the backlog). A light ping every
+# 10 seconds carries the live part (app in front, media, open apps, Roblox game) only when it changed, and fetches commands
+# (close/open app, media keys), which it runs and answers at once. Once a minute a full sync sends the whole report and the runs.
 # WSL services and /var/www sites are added only if WSL is installed.
 $ErrorActionPreference = 'Continue'
-$AgentVersion = 'win-3.1'
+$AgentVersion = 'win-3.2'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Cfg = Get-Content (Join-Path $Dir 'config.json') -Raw | ConvertFrom-Json
@@ -701,21 +702,24 @@ function Update-Agent($want) {
   } catch { Write-Log "update failed: $_"; return $false }
 }
 
-# ---- offline backlog: what was in front while syncs failed (no internet, server down), as runs of the same thing (from, to in
-# unix seconds; the same thing again within 2 minutes extends the run, like a stretch on the server) and the tracks that started.
-# Kept in backlog.json so a restart keeps it. Once a sync works again, every report joins the backlog until it is empty and the
-# backlog goes up in chunks of 100, oldest first; the server writes each at its own time. 7 days or 3000 runs at most.
+# ---- backlog: what was in front, as runs of the same thing (from, to in unix seconds; the same thing again within 2 minutes
+# extends the run, like a stretch on the server), the tracks that started, and the Roblox games (the same game within 5 minutes
+# is one session). Every look joins it; the full sync each minute sends it in chunks of 100, oldest first, and the server writes
+# each at its own time. While syncs fail (no internet, server down) it keeps growing and goes up once they work again.
+# Kept in backlog.json so a restart keeps it. 7 days or 3000 runs at most.
 $BacklogFile = Join-Path $Dir 'backlog.json'
-$script:BlActs = @(); $script:BlTracks = @()
+$script:BlActs = @(); $script:BlTracks = @(); $script:BlRbx = @(); $script:LastTrack = $null
 try {
   if (Test-Path $BacklogFile) {
     $j = Get-Content $BacklogFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $script:BlActs = @($j.acts | Where-Object { $_ } | ForEach-Object { $_ })
     $script:BlTracks = @($j.tracks | Where-Object { $_ } | ForEach-Object { $_ })
+    $script:BlRbx = @($j.rbx | Where-Object { $_ } | ForEach-Object { $_ })
   }
 } catch { Write-Log "backlog: $_" }
+function Get-BacklogCount { @($script:BlActs).Count + @($script:BlTracks).Count + @($script:BlRbx).Count }
 function Save-Backlog {
-  try { [IO.File]::WriteAllText($BacklogFile, (ConvertTo-Json @{ acts = @($script:BlActs); tracks = @($script:BlTracks) } -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false)) } catch { Write-Log "backlog: $_" }
+  try { [IO.File]::WriteAllText($BacklogFile, (ConvertTo-Json @{ acts = @($script:BlActs); tracks = @($script:BlTracks); rbx = @($script:BlRbx) } -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false)) } catch { Write-Log "backlog: $_" }
 }
 function Add-Backlog($r, [long]$ts) {
   $f = $r.focus
@@ -731,15 +735,36 @@ function Add-Backlog($r, [long]$ts) {
   }
   $m = $r.media
   if ($m -and $m.playing -and "$($m.title)".Trim()) {
-    $lt = if (@($script:BlTracks).Count) { @($script:BlTracks)[-1] } else { $null }
+    $lt = if (@($script:BlTracks).Count) { @($script:BlTracks)[-1] } else { $script:LastTrack }
     if (-not ($lt -and "$($lt.title)" -ceq "$($m.title)" -and "$($lt.artist)" -ceq "$($m.artist)" -and "$($lt.app)" -ceq "$($m.app)")) {
-      $script:BlTracks = @(@($script:BlTracks) + @([pscustomobject]@{ ts = $ts; title = "$($m.title)"; artist = "$($m.artist)"; app = "$($m.app)" }))
+      $script:LastTrack = [pscustomobject]@{ ts = $ts; title = "$($m.title)"; artist = "$($m.artist)"; app = "$($m.app)" }
+      $script:BlTracks = @(@($script:BlTracks) + @($script:LastTrack))
     }
+  }
+  if ($r.roblox -and $r.roblox.place_id) {
+    $p = "$($r.roblox.place_id)"
+    $lr = if (@($script:BlRbx).Count) { @($script:BlRbx)[-1] } else { $null }
+    if ($lr -and "$($lr.place)" -ceq $p -and ($ts - [long]$lr.to) -le 300) { $lr.to = $ts }
+    else { $script:BlRbx = @(@($script:BlRbx) + @([pscustomobject]@{ from = $ts; to = $ts; place = $p })) }
   }
   $old = $ts - 7 * 86400
   $script:BlActs = @($script:BlActs | Where-Object { [long]$_.to -ge $old } | Select-Object -Last 3000)
   $script:BlTracks = @($script:BlTracks | Where-Object { [long]$_.ts -ge $old } | Select-Object -Last 1000)
+  $script:BlRbx = @($script:BlRbx | Where-Object { [long]$_.to -ge $old } | Select-Object -Last 1000)
   Save-Backlog
+}
+
+# The live part of a report, and the key that says whether it changed: the app in front (not the tab title, which a feed of
+# Shorts changes every look; titles come with the full sync), the screen state, what is playing and whether it plays, the open
+# apps and the Roblox game.
+function Get-Live($r) { @{ focus = $r.focus; media = $r.media; apps = $r.apps; screen = $r.screen; roblox = $r.roblox } }
+function Get-LiveKey($r) {
+  $m = $r.media
+  $mk = if ($m) { "$($m.title)|$($m.artist)|$($m.playing)" } else { '' }
+  $apps = (@($r.apps) | ForEach-Object { "$($_.name)" }) -join ','
+  $fa = if ($r.focus) { "$($r.focus.app)" } else { '' }
+  $rp = if ($r.roblox) { "$($r.roblox.place_id)" } else { '' }
+  return "$fa|$($r.screen)|$mk|$apps|$rp"
 }
 
 function Send-Sync($obj) {
@@ -769,41 +794,48 @@ function New-Report {
 
 Write-Log "agent started (wsl: $script:HasWsl)"
 $script:Results = @()
-$interval = 10
+$interval = 10; $FullEvery = 60
+$script:LastFull = [datetime]::MinValue; $script:LastLive = $null
 while ($true) {
   try {
     # Up to 5 rounds back to back while commands keep coming; otherwise one sync per interval.
     for ($round = 0; $round -lt 5; $round++) {
-      $msg = @{ id = $Cfg.id; results = @($script:Results) }
+      $msg = @{ v = 2; id = $Cfg.id; results = @($script:Results) }
       $sentCheckins = @($script:CheckinQueue)
       if ($sentCheckins.Count) { $msg.checkins = $sentCheckins }
-      try { $msg.report = New-Report } catch { Write-Log "report error: $_" }
+      $rep = $null
+      try { $rep = New-Report } catch { Write-Log "report error: $_" }
       $ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-      $queued = $false; $nActs = 0; $nTracks = 0
-      if ($msg.report -and (@($script:BlActs).Count -or @($script:BlTracks).Count)) {
-        # Still catching up: this report joins the backlog, so the server gets everything in order.
-        Add-Backlog $msg.report $ts; $queued = $true
-        foreach ($k in 'focus', 'roblox', 'media') { [void]$msg.report.Remove($k) }
-      }
-      if (@($script:BlActs).Count -or @($script:BlTracks).Count) {
-        $acts = @($script:BlActs | Select-Object -First 100); $tracks = @($script:BlTracks | Select-Object -First 100)
-        $nActs = $acts.Count; $nTracks = $tracks.Count
-        $msg.backlog = @{ acts = $acts; tracks = $tracks }; $msg.now = $ts
-      }
-      if (((Get-Date) - $script:StartAt).TotalMinutes -ge 10) {
-        try { $msg.start_apps = @(Get-StartMenuApps); $script:StartAt = Get-Date } catch { Write-Log "start apps: $_" }
+      if ($rep -and $round -eq 0) { try { Add-Backlog $rep $ts } catch { Write-Log "backlog: $_" } }
+      $key = if ($rep) { Get-LiveKey $rep } else { $script:LastLive }
+      # Full: once a minute, and at once while the backlog holds more than one chunk (catching up after an outage).
+      $full = $rep -and ((((Get-Date) - $script:LastFull).TotalSeconds -ge $FullEvery - 2) -or
+        @($script:BlActs).Count -gt 100 -or @($script:BlTracks).Count -gt 100 -or @($script:BlRbx).Count -gt 100)
+      $nActs = 0; $nTracks = 0; $nRbx = 0
+      if ($full) {
+        $msg.report = $rep
+        $acts = @($script:BlActs | Select-Object -First 100); $tracks = @($script:BlTracks | Select-Object -First 100); $rbx = @($script:BlRbx | Select-Object -First 100)
+        $nActs = $acts.Count; $nTracks = $tracks.Count; $nRbx = $rbx.Count
+        $msg.backlog = @{ acts = $acts; tracks = $tracks; rbx = $rbx }; $msg.now = $ts
+        if (((Get-Date) - $script:StartAt).TotalMinutes -ge 10) {
+          try { $msg.start_apps = @(Get-StartMenuApps); $script:StartAt = Get-Date } catch { Write-Log "start apps: $_" }
+        }
+      } elseif ($rep -and $key -cne $script:LastLive) {
+        $msg.live = Get-Live $rep
       }
       $res = Send-Sync $msg
       if (-not $res) {
-        if ($msg.report -and -not $queued) { try { Add-Backlog $msg.report $ts } catch { Write-Log "backlog: $_" } }
         if ($msg.start_apps) { $script:StartAt = [datetime]::MinValue }; break
       }
-      if (($nActs -or $nTracks) -and $res.backlog_ok -eq $true) {
+      if ($msg.report -or $msg.live) { $script:LastLive = $key }
+      if ($full -and $res.backlog_ok -eq $true) {
+        $script:LastFull = Get-Date
         $script:BlActs = @($script:BlActs | Select-Object -Skip $nActs)
         $script:BlTracks = @($script:BlTracks | Select-Object -Skip $nTracks)
+        $script:BlRbx = @($script:BlRbx | Select-Object -Skip $nRbx)
         Save-Backlog
-        if (-not @($script:BlActs).Count -and -not @($script:BlTracks).Count) { Write-Log "backlog sent" }
       }
+      if ($res.full -ge 10) { $FullEvery = [int]$res.full }
       $script:Results = @()
       if ($null -ne $res.checkin) { Set-CheckinOn ($res.checkin -eq $true) }
       if ($sentCheckins.Count -and $res.checkins_ok -eq $true) {

@@ -26,7 +26,7 @@ the first 8 matches, and typing narrows them. An offline card has a dashed borde
 
 ## What it shows per PC
 
-- Online / offline and last seen (online = synced within 45 seconds)
+- Online / offline and last seen (online = synced within 90 seconds; a full sync comes every minute)
 - Focused app and window title, open apps, now-playing media (title, artist, app, playing or paused)
 - Health: CPU, memory, every fixed disk, battery, uptime, LAN IP, OS
 - CPU temperature: the hottest ACPI thermal zone that changes (a firmware sensor near the CPU, not per core; readable without admin)
@@ -148,13 +148,27 @@ video is kept with no channel, so it is not asked again). `/api/behavior` sends 
 `web/rules.js` puts a listed channel's videos in a category whatever their title says (a Short stays short form). A channel page
 (`youtube.com/@…`) names its channel in the tab title. Videos saved before their id was kept (plain `youtube.com/watch`) have no channel.
 
-**Offline backlog** (agent `win-3.1`): when a sync fails (no internet, server down), the agent keeps what was in front as runs of
-the same thing (the same thing again within 2 minutes extends the run) and the tracks that started, in `backlog.json` next to
-itself, so a restart keeps them; 7 days or 3,000 runs at most. Once a sync works again, every report joins the backlog until it
-is empty, and it goes up 100 runs a sync, oldest first, with the agent's clock (`now`) so the Worker can correct for a PC clock
-that is off. The Worker replays each run at its own time through the same statements as a live report (`activityStmts`), so
-the Report shows the offline time as if it had been online; a chunk sent again because its reply was lost is not written twice.
-The Roblox play sessions and the device's health are not kept offline; games still show in the activity.
+**Sync, live ping and backlog** (agent `win-3.2`). The agent looks every 10 seconds and keeps what was in front as runs of the
+same thing (the same thing again within 2 minutes extends the run), the tracks that started, and the Roblox games (the same
+game within 5 minutes is one session), in `backlog.json` next to itself so a restart keeps them (7 days or 3,000 runs at most).
+D1 sees two kinds of request (`v: 2` in the body; older agents keep the old one-report-every-10-seconds path):
+
+- **Light ping, every 10 seconds**: fetches pending commands (0 rows read when there are none). When the live part changed (the
+  app in front, the screen state, what plays and whether it plays, the open apps, the Roblox game) it carries that part, patched
+  into the device row's report (1 row read, 1 written). A new tab title alone is not a change: a feed of Shorts would make one
+  every look, so titles come with the full sync.
+- **Full sync, every minute** (`FULL_SECONDS`; at once while more than one chunk waits): the whole report, one history row, and
+  the runs, 100 of each at most, oldest first, with the agent's clock (`now`) so the Worker can correct for a PC clock that is
+  off. The Worker reads the device row with its running stretch and session once, then writes finished runs as whole rows: a
+  Short watched inside one minute costs 3 rows written (the row and its two indexes) and no reads, where a 10-second report cost 5.
+  Only the stretch and session already running in D1 are continued or closed. A chunk sent again because its reply was lost is
+  not written twice.
+
+When syncs fail (no internet, server down) the backlog just keeps growing and goes up once they work again, so the Report shows
+offline time as if it had been online. The device's health is not kept offline. Tested against the old protocol on simulated
+days (identical stretches, tracks and sessions, also with lost replies, an outage, a skewed clock and a switch mid-stretch):
+about 35-40% fewer rows written, and about 1 read per light ping instead of about 18 per report. The Report and the dashboard's
+stretch list run up to a minute behind; what is in front and what plays show within 10 seconds.
 
 ## Agent self-update
 
@@ -187,7 +201,7 @@ Self-update means whoever controls the Worker (your Cloudflare account and token
 | `web/flags.html`, `web/flags.js` | The *Flags* page (`/flags`): every category's sites, apps and title words as lists read from `rules.js`, a find box, and one checker field that takes an app, a tab title, search words, a YouTube channel or an address and shows where each reading lands and the site, app, address, word or channel that decided it. Nothing is loaded from the server. |
 | `web/add.html`, `web/add.js` | The *Add device* page (`/add`): platform picker, one-time install command (`POST /api/install-code`), countdown, copy. Shares `style.css`. |
 | `web/shell.js` | The sidebar and narrow-screen top bar, the same on every page. A page sets `<body data-page="…">` and loads it before its own script. |
-| `agents/cc-agent.ps1` | The Windows agent (PowerShell 5.1). Syncs every 10 seconds. Log: `%LOCALAPPDATA%\cc-agent\agent.log`. |
+| `agents/cc-agent.ps1` | The Windows agent (PowerShell 5.1). Looks and pings every 10 seconds, full sync every minute. Log: `%LOCALAPPDATA%\cc-agent\agent.log`. |
 | `agents/wsl-status.sh` | Run inside WSL by the agent: services and sites. |
 | `db/schema.sql` | D1 tables: devices, history, media_history, roblox_history, roblox_games, youtube_videos, activity, commands, install_codes, checkins. `db/d1.json` has the database id. |
 | `tools/setup_db.py` | Creates the D1 database "cc" and applies the schema (safe to rerun). |
