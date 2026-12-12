@@ -394,8 +394,9 @@ async function syncV2(env, ctx, body, id, t, ip) {
   }
 
   const pre = await db.prepare(`SELECT d.act_id, d.act_seen, d.rbx_id, d.rbx_seen, d.checkin,
-      a.app, a.detail, a.place_id, a.url, a.last_seen AS act_last, h.place_id AS rbx_place, h.last_seen AS rbx_last
-      FROM devices d LEFT JOIN activity a ON a.id = d.act_id LEFT JOIN roblox_history h ON h.id = d.rbx_id WHERE d.id = ?`).bind(id).first();
+      a.app, a.detail, a.place_id, a.url, a.last_seen AS act_last, h.place_id AS rbx_place, h.last_seen AS rbx_last, g.name AS rbx_game
+      FROM devices d LEFT JOIN activity a ON a.id = d.act_id LEFT JOIN roblox_history h ON h.id = d.rbx_id
+        LEFT JOIN roblox_games g ON g.place_id = h.place_id WHERE d.id = ?`).bind(id).first();
 
   // The runs, at our clock (the agent's moved by its offset from ours), oldest first.
   const bl = body.backlog && typeof body.backlog === "object" ? body.backlog : {};
@@ -454,6 +455,8 @@ async function syncV2(env, ctx, body, id, t, ip) {
     places.add(place);
   }
   if (rb && rb.id == null) { stmts.push(rbRow(rb, rb.from)); rbNew = true; }
+  // The running game still has no name (Roblox refused the first lookup, as it sometimes does to Cloudflare): ask again.
+  if (rb && rb.id != null && !pre.rbx_game && rb.seen > t - 600) places.add(rb.place);
 
   const memPct = report.mem?.total > 0 ? Math.round(1000 * report.mem.used / report.mem.total) / 10 : null;
   const gpuTemps = (Array.isArray(report.gpus) ? report.gpus : []).map((g) => g?.temp).filter((v) => typeof v === "number");
