@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Reward · Command Center</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f4e9d6">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Crimson+Pro:wght@600;700&family=Spline+Sans+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/lucide@1.88.0/dist/umd/lucide.min.js"></script>
+</head>
+<body data-page="reward">
+<div class="shell">
+  <div class="page">
+    <main class="cfg">
+      <div class="pagehead">
+        <h1>Reward</h1>
+        <span class="summary">Earn Brain Points from productivity and medals. Spend them on rewards for this PC.</span>
+      </div>
+
+      <div class="sim-bar">
+        <label class="fl-label" for="progressDevice">Device</label>
+        <select class="br-pickbtn" id="progressDevice" disabled>
+          <option>Loading…</option>
+        </select>
+      </div>
+
+      <section class="cfg-card" aria-labelledby="brainHeading">
+        <header class="cfg-head">
+          <div>
+            <h2 id="brainHeading">Brain Points</h2>
+            <p class="muted small" id="brainBreakdown"></p>
+          </div>
+          <strong class="mono" id="progressStatus" role="status">Loading points…</strong>
+        </header>
+        <div class="cfg-body brain-progress" id="brainProgress" hidden>
+          <label class="small muted" for="nextPoint">Productivity towards your next Brain Point</label>
+          <progress id="nextPoint" value="0" max="60"></progress>
+          <span class="mono small" id="nextPointMinutes"></span>
+        </div>
+      </section>
+
+      <section class="cfg-card" aria-labelledby="rewardHeading">
+        <header class="cfg-head"><h2 id="rewardHeading">Reward catalogue</h2></header>
+        <ul class="reward-list" id="rewardList"></ul>
+        <div class="cfg-foot muted small" id="redeemStatus" role="status" hidden></div>
+      </section>
+
+      <section class="cfg-card" id="redeemHistory" aria-labelledby="historyHeading" hidden>
+        <header class="cfg-head"><h2 id="historyHeading">Recent redemptions</h2></header>
+        <ul class="reward-list" id="receiptList"></ul>
+      </section>
+      <template id="rewardItem">
+        <li>
+          <i aria-hidden="true"></i><strong></strong>
+          <span class="mono small reward-cost"></span>
+          <button class="btn ghost" type="button">Redeem</button>
+        </li>
+      </template>
+      <template id="rewardReceipt">
+        <li><strong></strong><time class="muted small"></time><span class="mono small reward-cost"></span></li>
+      </template>
+    </main>
+  </div>
+</div>
+
+<script src="shell.js"></script>
+<script src="pc-progress.js"></script>
+</body>
+</html>

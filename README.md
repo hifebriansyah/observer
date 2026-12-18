@@ -6,7 +6,7 @@ Repo: [hifebriansyah/observer](https://github.com/hifebriansyah/observer) (this 
 agent key is git-ignored; the deploy tools still read `for-fun/.env` and `auth/.env` from outside the repo.
 
 Open **https://cc.situs.id/**. It asks for the shared situs.id Google sign-in (auth.situs.id), and only the accounts in
-`OWNER_EMAILS` (worker/cc.jsonc, now `hifebriansyah@gmail.com`, `arvin.sulaiman@gmail.com` and `basilsulaiman19@gmail.com`) get in, all
+`OWNER_EMAILS` (worker/cc.jsonc, now `hifebriansyah@gmail.com`, `arvin.sulaiman@gmail.com` and `basilsulaiman1917@gmail.com`) get in, all
 with the same rights (every PC, commands, Add device, Report). Everyone else gets "Not allowed".
 
 ## Look
@@ -96,6 +96,21 @@ PC, so a report can be bookmarked, shared or opened in a new tab.
   nothing and never keeps the PC closed. On the page it is the **Morning check-ins** row under Productivity (days answered out of
   the period's days; each answered day adds 15 minutes to total productivity, skips cost nothing); click it for the answers and
   skips, newest first.
+- **Rot score achievements** appear in the PC's morning check-in alongside yesterday's activity. A PC can earn *Five points
+  better* for lowering its score by at least five from the preceding day, *Under 20 points* for a score below 20 and *Three
+  days under 20 points* for three consecutive days below 20. Only completed Jakarta check-in days with at least 30 minutes
+  of recorded activity qualify. Open **View all medals** to see each medal and how to earn it, even before the first scored
+  day. The panel also shows the daily score and a goal for today. Milestones are recalculated from the
+  PC's snapshots and can be earned again. The owner-managed check-in choices remain separate.
+- The website's **Medal** page shows the first unlock date for each medal on the selected PC. Milestones run from 5 to 50
+  in steps of 5. Productive, Learning, Working and Socialize use hours. Positive searches count individual searches and
+  Morning check-ins count days answered. The three rot score medals are also available. Each medal earns 5 Brain Points
+  on its first unlock. Earned medals are saved to the PC's reward account when the website first sees them.
+- The website's **Reward** page shows the selected PC's Brain Point balance, reward prices and recent redemptions.
+  Brain Points are the reward currency. Every full hour of productivity earns 1 Brain Point in addition to medal bonuses,
+  with partial hours carrying forward. Productivity uses completed days and the Report's rules, including capped chat time,
+  positive searches and answered check-ins. Confirming a reward deducts its price and saves a receipt in CC. The owner
+  arranges the reward separately.
 - Hours and days are in the browser's local time. It sees only what was in front while someone was logged in, so a video left playing counts,
   unless the PC is locked or Windows turned the screen off (agent `win-2.9`): that time is not activity at all.
 - The Worker only hands out the rows (`GET /api/behavior?device=&days=`, at most 30 days and 50,000 stretches); the sorting and scoring
@@ -105,6 +120,27 @@ PC, so a report can be bookmarked, shared or opened in a new tab.
   (before, it read every stretch the PC ever saved). They are not sorted in SQL, since D1 counts a sort as reading every row
   again; the Worker sorts them. For MFPC on 12 Dec 2026 one open read about 1,300 rows for 24 hours and 6,300 for 7 days, plus one
   row per music track in the period (about 2,800 in 7 days).
+
+## Audio limits and loud sound detection
+
+Set **Maximum audio level** on the Limits page (for example, 90%). The Windows agent checks the default output's volume
+slider once a second while the PC is unlocked and the screen is on. It shows an alert above the limit and
+re-arms when the slider returns to the limit or lower. Set 0 to turn it off. The agent leaves the volume setting unchanged.
+
+Set **Loud sound detection** per PC on the Limits page with **Off | On | Debug**. The detector measures the microphone
+peak in each 100 ms frame. **Loud sound threshold** defaults to −18 dBFS, and **Minimum loud frames** defaults to 4
+with room for 2 quiet frames in the rolling window. The agent checks for a qualifying burst's local popup once a second.
+The burst appears under
+**Recent triggers** once it ends. The detector pauses while the PC is locked or the display is off. CC saves trigger
+details (time, peak level, duration and foreground app) without recording or sending audio.
+
+**Debug** also shows a borderless, always-on-top waveform of the last 10 seconds. Red frames reach the shared threshold.
+The mirrored red guides mark that threshold, and the grey guides show a background estimate for reference. Select **On**
+or **Off** on the Limits page, or click the wave and press **Esc** on the PC, to close it. Settings are stored in
+`devices.voice_detect` and `devices.voice_debug` (when Debug was last picked, 0 for off), set through `POST /api/voice-setting {device, mode}`.
+
+The debugger shows how many recent frames qualify and counts down the 10-second cooldown after a burst ends.
+Frames can still turn red during the cooldown.
 
 ## Remote control
 
@@ -198,7 +234,7 @@ Self-update means whoever controls the Worker (your Cloudflare account and token
 | `CLAUDE.md` | Rules for the brain rot page: what each criterion measures, its five-level scale, the points and their sources. |
 | `web/behavior.html`, `web/behavior.js` | The *Am I brain rot?* page (`/behavior`): score and charts, all in the browser (the classification rules are in `rules.js`). Shares `style.css`. |
 | `web/rules.js` | The classification rules shared by the Report and Flags pages: the category sites, apps and title words, `classify()` (which also says which rule matched), the search sites and the negative and positive search words. Loaded before the page's own script. |
-| `web/flags.html`, `web/flags.js` | The *Flags* page (`/flags`): every category's sites, apps and title words as lists read from `rules.js`, a find box, and one checker field that takes an app, a tab title, search words, a YouTube channel or an address and shows where each reading lands and the site, app, address, word or channel that decided it. Nothing is loaded from the server. |
+| `web/flags.html`, `web/flags.js` | The *Flags* page (`/flags`): every category's sites, apps and title words as lists read from `rules.js`, a find box, and one checker field that takes an app, a tab title, search words, a YouTube channel or an address and shows where each reading lands and the site, app, address, word or channel that decided it. The rules are not loaded from the server; the only call is `GET /api/me` (who is signed in), for the initial in the rail. |
 | `web/add.html`, `web/add.js` | The *Add device* page (`/add`): platform picker, one-time install command (`POST /api/install-code`), countdown, copy. Shares `style.css`. |
 | `web/shell.js` | The sidebar and narrow-screen top bar, the same on every page. A page sets `<body data-page="…">` and loads it before its own script. |
 | `agents/cc-agent.ps1` | The Windows agent (PowerShell 5.1). Looks and pings every 10 seconds, full sync every minute. Log: `%LOCALAPPDATA%\cc-agent\agent.log`. |

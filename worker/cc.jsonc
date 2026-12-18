@@ -7,6 +7,12 @@
   "domain": "cc.situs.id",
   // D1 database "cc"; its id is in db/d1.json (written by tools/setup_db.py).
   "d1": { "binding": "DB", "name": "cc" },
+  // Scheduled cron triggers (UTC): 22:10 UTC = 05:10 Jakarta time (shortly after the 05:00 check-in day rolls over).
+  "crons": ["10 22 * * *"],
+  // ES modules bundled alongside cc.js so the Worker imports the exact same rules.js the browser runs.
+  "js_modules": {
+    "rules.js": "web/rules.js"
+  },
   // Files bundled as text modules next to cc.js (path relative to cc/).
   "text_modules": {
     "index.html": "web/index.html",
@@ -17,15 +23,40 @@
     "rules.js.txt": "web/rules.js",
     "flags.html": "web/flags.html",
     "flags.js.txt": "web/flags.js",
+    "limits.html": "web/limits.html",
+    "limits.js.txt": "web/limits.js",
+    "achievements.html": "web/achievements.html",
+    "achievements.js.txt": "web/achievements.js",
+    "medal.html": "web/medal.html",
+    "reward.html": "web/reward.html",
+    "pc-progress.js.txt": "web/pc-progress.js",
+    "simulator.html": "web/simulator.html",
+    "simulator.js.txt": "web/simulator.js",
     "add.html": "web/add.html",
     "add.js.txt": "web/add.js",
     "shell.js.txt": "web/shell.js",
+    "favicon.svg.txt": "web/favicon.svg",
+    "manifest.webmanifest.txt": "web/manifest.webmanifest",
     "cc-agent.ps1.txt": "agents/cc-agent.ps1",
     "wsl-status.sh.txt": "agents/wsl-status.sh"
   },
+  // Binary PNG avatar modules bundled alongside cc.js (served at /avatars/<name>.png).
+  "data_modules": {
+    "avatar-neutral.png": "web/avatars/neutral.png",
+    "avatar-ok.png": "web/avatars/ok.png",
+    "avatar-great.png": "web/avatars/great.png",
+    "avatar-hand-waist.png": "web/avatars/hand-waist.png",
+    "avatar-prevent.png": "web/avatars/prevent.png",
+    "avatar-sad.png": "web/avatars/sad.png",
+    "avatar-cry.png": "web/avatars/cry.png",
+    "avatar-dont-know.png": "web/avatars/dont-know.png",
+    "icon-192.png": "web/icon-192.png",
+    "icon-512.png": "web/icon-512.png",
+    "apple-touch-icon.png": "web/apple-touch-icon.png"
+  },
   // Only these Google accounts (signed in through auth.situs.id) may open and control the dashboard.
   "vars": {
-    "OWNER_EMAILS": "hifebriansyah@gmail.com,arvin.sulaiman@gmail.com,basilsulaiman19@gmail.com"
+    "OWNER_EMAILS": "hifebriansyah@gmail.com,arvin.sulaiman@gmail.com,basilsulaiman1917@gmail.com"
   },
   // Secrets, copied from .env by the deploy and never printed:
   //   SITUS_SESSION_SECRET (auth/.env) -> SESSION_SECRET, to read the shared situs.id sign-in cookie

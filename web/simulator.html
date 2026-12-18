@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Simulator · Command Center</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f4e9d6">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Crimson+Pro:wght@600;700&family=Spline+Sans+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/lucide@1.88.0/dist/umd/lucide.min.js"></script>
+</head>
+<body data-page="simulator">
+<div class="shell">
+  <div class="page">
+    <main class="cfg">
+      <div class="pagehead">
+        <h1>Simulator</h1>
+        <span class="summary">Preview alerts and the morning check-in on a PC without changing any stats, counters, or saved answers.</span>
+      </div>
+
+      <div class="sim-bar">
+        <span class="fl-label">Target PC</span>
+        <div class="br-pick">
+          <button type="button" class="br-pickbtn" id="simPc" aria-haspopup="listbox" aria-expanded="false"><span class="dot" id="simPcDot"></span><span id="simPcName">Loading…</span><i data-lucide="chevron-down"></i></button>
+          <div class="menu br-picklist hidden" id="simPcList" role="listbox" aria-label="Target PC"></div>
+        </div>
+        <span class="mono muted" id="simPcMeta"></span>
+      </div>
+
+      <div class="sim-grid">
+        <section class="cfg-card" aria-labelledby="alert-heading">
+          <header class="cfg-head">
+            <div>
+              <h2 id="alert-heading"><i data-lucide="bell"></i>Limit alert popup</h2>
+              <p class="muted small">Shows the non-intrusive toast in the bottom-right corner for 10 seconds. Never touches time counters, never marks today's warnings as sent, and never closes a tab.</p>
+            </div>
+          </header>
+
+          <div class="cfg-body">
+            <div class="test-field">
+              <span class="fl-label">Alert kind</span>
+              <div class="tabs br-range" id="alertKind" role="radiogroup" aria-label="Alert kind">
+                <button type="button" class="tab active" data-kind="5m" role="radio" aria-checked="true">5 minutes left</button>
+                <button type="button" class="tab" data-kind="1m" role="radio" aria-checked="false">1 minute left</button>
+                <button type="button" class="tab" data-kind="limit" role="radio" aria-checked="false">Limit reached</button>
+                <button type="button" class="tab" data-kind="locked" role="radio" aria-checked="false">Locked</button>
+              </div>
+            </div>
+
+            <div class="sim-preview" id="alertPreview">
+              <img id="alertAvatar" src="avatars/prevent.png" alt="">
+              <div class="sim-toast" id="alertToast">
+                <b id="alertPreviewTitle">Test · 5 minutes left</b>
+                <span class="muted small" id="alertPreviewBody">Short form: 5 minutes left for today (resets at 05:00).</span>
+              </div>
+            </div>
+
+            <div class="test-send">
+              <button type="button" class="btn" id="sendAlertBtn" disabled><i data-lucide="send"></i>Send test alert</button>
+              <span class="small" id="alertStatus"></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="cfg-card" aria-labelledby="checkin-heading">
+          <header class="cfg-head">
+            <div>
+              <h2 id="checkin-heading"><i data-lucide="sunrise"></i>Daily check-in window</h2>
+              <p class="muted small">Opens the full-screen morning check-in on the PC right away with its real yesterday report, warm greeting, reactive companion, and current achievements list. Submitting or skipping is not saved and does not mark today as done.</p>
+            </div>
+          </header>
+
+          <div class="cfg-body">
+            <div class="sim-preview">
+              <img src="avatars/hand-waist.png" alt="">
+              <div class="sim-toast ok">
+                <b>Reactive morning companion</b>
+                <span class="muted small">Greets based on yesterday's activity, reacts live to mood 1–5, and gives a thumbs up on submit.</span>
+              </div>
+            </div>
+
+            <div class="test-send">
+              <button type="button" class="btn" id="sendCheckinBtn" disabled><i data-lucide="play"></i>Show daily check-in</button>
+              <span class="small" id="checkinStatus"></span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="cfg-card" aria-labelledby="msg-heading">
+        <header class="cfg-head">
+          <div>
+            <h2 id="msg-heading"><i data-lucide="message-square"></i>Custom message</h2>
+            <p class="muted small">Send any custom popup to the selected PC with your choice of avatar pose and accent color. Auto-closes after 10 seconds without stealing focus.</p>
+          </div>
+        </header>
+
+        <form class="cfg-body" id="msgForm">
+          <div class="test-field">
+            <span class="fl-label">Avatar pose</span>
+            <div class="pose-grid" id="poseGrid" role="radiogroup" aria-label="Avatar pose"></div>
+          </div>
+
+          <div class="msg-fields">
+            <label class="fl-field">
+              <span>Title</span>
+              <input type="text" id="msgTitle" maxlength="80" placeholder="Hey there!" value="Hey there!">
+            </label>
+            <div class="test-field">
+              <span class="fl-label">Tone</span>
+              <div class="tabs br-range" id="msgTone" role="radiogroup" aria-label="Message tone">
+                <button type="button" class="tab active" data-tone="ok" role="radio" aria-checked="true">Friendly</button>
+                <button type="button" class="tab" data-tone="warn" role="radio" aria-checked="false">Reminder</button>
+                <button type="button" class="tab" data-tone="limit" role="radio" aria-checked="false">Important</button>
+              </div>
+            </div>
+          </div>
+
+          <label class="fl-field">
+            <span>Message</span>
+            <textarea id="msgBody" rows="2" maxlength="300" placeholder="Time for dinner! Wash your hands and come downstairs."></textarea>
+          </label>
+
+          <div class="sim-preview">
+            <img id="msgAvatar" src="avatars/neutral.png" alt="">
+            <div class="sim-toast ok" id="msgToast">
+              <b id="msgPreviewTitle">Hey there!</b>
+              <span class="muted small" id="msgPreviewBody">Type a message above to preview it here.</span>
+            </div>
+          </div>
+
+          <div class="test-send">
+            <button type="submit" class="btn" id="sendMsgBtn" disabled><i data-lucide="send"></i>Send message</button>
+            <span class="small" id="msgStatus"></span>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script src="shell.js"></script>
+<script src="simulator.js"></script>
+</body>
+</html>

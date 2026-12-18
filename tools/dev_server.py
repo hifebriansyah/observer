@@ -34,9 +34,24 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/rules.js": ("rules.js", "text/javascript; charset=utf-8"),
          "/flags": ("flags.html", "text/html; charset=utf-8"),
          "/flags.js": ("flags.js", "text/javascript; charset=utf-8"),
+         "/limits": ("limits.html", "text/html; charset=utf-8"),
+         "/limits.js": ("limits.js", "text/javascript; charset=utf-8"),
+         "/achievements": ("achievements.html", "text/html; charset=utf-8"),
+         "/achievements.js": ("achievements.js", "text/javascript; charset=utf-8"),
+         "/medal": ("medal.html", "text/html; charset=utf-8"),
+         "/reward": ("reward.html", "text/html; charset=utf-8"),
+         "/pc-progress.js": ("pc-progress.js", "text/javascript; charset=utf-8"),
+         "/simulator": ("simulator.html", "text/html; charset=utf-8"),
+         "/simulator.js": ("simulator.js", "text/javascript; charset=utf-8"),
          "/add": ("add.html", "text/html; charset=utf-8"),
          "/add.js": ("add.js", "text/javascript; charset=utf-8"),
-         "/shell.js": ("shell.js", "text/javascript; charset=utf-8")}
+         "/shell.js": ("shell.js", "text/javascript; charset=utf-8"),
+         "/favicon.svg": ("favicon.svg", "image/svg+xml; charset=utf-8"),
+         "/favicon.ico": ("icon-192.png", "image/png"),
+         "/icon-192.png": ("icon-192.png", "image/png"),
+         "/icon-512.png": ("icon-512.png", "image/png"),
+         "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+         "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8")}
 
 
 def load_env():
@@ -82,6 +97,11 @@ class Handler(BaseHTTPRequestHandler):
         if path in FILES:
             name, ctype = FILES[path]
             return self.reply(200, ctype, (CC / "web" / name).read_bytes())
+        if path.startswith("/avatars/") and path.endswith(".png"):
+            name = path.split("/")[-1]
+            fp = CC / "web" / "avatars" / name
+            if fp.is_file():
+                return self.reply(200, "image/png", fp.read_bytes())
         if path.startswith("/api/"):
             return self.proxy()
         self.reply(404, "application/json", b'{"error":"not found"}')

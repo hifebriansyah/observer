@@ -81,8 +81,12 @@ def main():
     db_id = json.loads(db_file.read_text())["database_id"] if db_file.exists() else "dry-run"
 
     modules = [(cfg["main"], "application/javascript+module", (CC / "worker" / cfg["main"]).read_text(encoding="utf-8"))]
+    for name, rel in cfg.get("js_modules", {}).items():
+        modules.append((name, "application/javascript+module", (CC / rel).read_text(encoding="utf-8")))
     for name, rel in cfg.get("text_modules", {}).items():
         modules.append((name, "text/plain", (CC / rel).read_text(encoding="utf-8")))
+    for name, rel in cfg.get("data_modules", {}).items():
+        modules.append((name, "application/octet-stream", (CC / rel).read_bytes()))
 
     bindings = [{"type": "d1", "name": cfg["d1"]["binding"], "id": db_id}]
     bindings += [{"type": "ratelimit", "name": r["name"], "namespace_id": r["namespace_id"], "simple": r["simple"]} for r in cfg.get("ratelimits", [])]
@@ -93,8 +97,11 @@ def main():
     if dry:
         print(f"Would upload worker '{cfg['name']}' to https://{cfg['domain']}/")
         for name, ctype, content in modules:
-            print(f"  {name} ({ctype}): {len(content.encode('utf-8'))} bytes")
+            nbytes = len(content) if isinstance(content, bytes) else len(content.encode("utf-8"))
+            print(f"  {name} ({ctype}): {nbytes} bytes")
         print(f"  bindings: {', '.join(b['name'] for b in bindings)}; secrets: SESSION_SECRET, AGENT_KEY")
+        if cfg.get("crons"):
+            print(f"  crons: {', '.join(cfg['crons'])}")
         return
 
     boundary = uuid.uuid4().hex
@@ -102,7 +109,8 @@ def main():
     parts = [("metadata", None, "application/json", json.dumps(metadata))] + [(n, n, t, c) for n, t, c in modules]
     for name, filename, ctype, content in parts:
         disp = f'form-data; name="{name}"' + (f'; filename="{filename}"' if filename else "")
-        body += f"--{boundary}\r\nContent-Disposition: {disp}\r\nContent-Type: {ctype}\r\n\r\n".encode() + content.encode("utf-8") + b"\r\n"
+        raw = content if isinstance(content, bytes) else content.encode("utf-8")
+        body += f"--{boundary}\r\nContent-Disposition: {disp}\r\nContent-Type: {ctype}\r\n\r\n".encode() + raw + b"\r\n"
     body += f"--{boundary}--\r\n".encode()
     req = urllib.request.Request(f"{BASE}/accounts/{account}/workers/scripts/{cfg['name']}", data=body, method="PUT", headers={
         "Authorization": f"Bearer {token}", "Content-Type": f"multipart/form-data; boundary={boundary}",
@@ -130,6 +138,9 @@ def main():
         print(f"Domain {domain}: the token cannot read its zone; attach it in the dashboard.")
     off = call(token, "POST", f"/accounts/{account}/workers/scripts/{cfg['name']}/subdomain", {"enabled": False})
     print("workers.dev address off" if off.get("success") else f"workers.dev not changed ({(off.get('errors') or [{}])[0].get('message')})")
+    if cfg.get("crons"):
+        sched = call(token, "PUT", f"/accounts/{account}/workers/scripts/{cfg['name']}/schedules", [{"cron": c} for c in cfg["crons"]])
+        print(f"Cron schedules set: {', '.join(cfg['crons'])}" if sched.get("success") else f"Cron schedules NOT set: {sched.get('errors')}")
 
 
 if __name__ == "__main__":

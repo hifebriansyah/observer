@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Limits · Command Center</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f4e9d6">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Crimson+Pro:wght@600;700&family=Spline+Sans+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/lucide@1.88.0/dist/umd/lucide.min.js"></script>
+</head>
+<body data-page="limits">
+<div class="shell">
+  <div class="page">
+    <main class="cfg">
+      <div class="pagehead">
+        <h1>Limits</h1>
+        <span class="summary">Applies to every PC independently. Days reset at 05:00. Set an activity or audio limit to 0 to turn it off.</span>
+      </div>
+
+      <section class="cfg-card" aria-labelledby="limits-heading">
+        <header class="cfg-head">
+          <div>
+            <h2 id="limits-heading">Limits &amp; alerts</h2>
+            <p class="muted small">Warnings pop up without stealing focus and close after 10 seconds. Changing a limit re-arms today's warnings.</p>
+          </div>
+          <span class="mono muted" id="savedAt"></span>
+        </header>
+
+        <form id="limitsForm">
+          <div class="lim-table">
+            <div class="lim-row lim-hdr">
+              <span>Category</span>
+              <span>Limit</span>
+              <span>Lock at limit</span>
+              <span>Alerts</span>
+            </div>
+
+            <div class="lim-row">
+              <div class="lim-cat">
+                <span class="lim-ico" style="color:#f47230"><i data-lucide="smartphone"></i></span>
+                <div>
+                  <b>Short form</b>
+                  <span class="muted small">YouTube Shorts, Instagram/Facebook Reels, TikTok, Likee, Kwai (by URL)</span>
+                </div>
+              </div>
+              <label class="lim-input">
+                <input type="number" id="lim-rot" min="0" max="24" step="0.25" value="1">
+                <span class="muted">hours / day</span>
+              </label>
+              <label class="lim-lock">
+                <input type="checkbox" id="lock-rot">
+                <span class="lim-toggle" aria-hidden="true"></span>
+                <span id="lock-rot-lbl">No (alerts only)</span>
+              </label>
+              <span class="muted small">5m left · 1m left · limit / locked until 05:00</span>
+            </div>
+
+            <div class="lim-row">
+              <div class="lim-cat">
+                <span class="lim-ico" style="color:#f2a600"><i data-lucide="gamepad-2"></i></span>
+                <div>
+                  <b>Games</b>
+                  <span class="muted small">Roblox, Steam, Minecraft, browser game sites</span>
+                </div>
+              </div>
+              <label class="lim-input">
+                <input type="number" id="lim-games" min="0" max="24" step="0.25" value="1.5">
+                <span class="muted">hours / day</span>
+              </label>
+              <span class="lim-fixed muted small"><i data-lucide="bell"></i>No (alerts only)</span>
+              <span class="muted small">5m left · 1m left · limit reached</span>
+            </div>
+
+            <div class="lim-row">
+              <div class="lim-cat">
+                <span class="lim-ico" style="color:#6a4ce2"><i data-lucide="moon"></i></span>
+                <div>
+                  <b>After bedtime</b>
+                  <span class="muted small">Screen time between 23:00 and 05:00</span>
+                </div>
+              </div>
+              <label class="lim-input">
+                <input type="number" id="lim-bedtime" min="0" max="360" step="1" value="20">
+                <span class="muted">minutes</span>
+              </label>
+              <span class="lim-fixed muted small"><i data-lucide="bell"></i>No (alerts only)</span>
+              <span class="muted small">5m left · 1m left · limit reached</span>
+            </div>
+
+            <div class="lim-row">
+              <div class="lim-cat">
+                <span class="lim-ico" style="color:#af2f25"><i data-lucide="search-x"></i></span>
+                <div>
+                  <b>Negative searches</b>
+                  <span class="muted small">Flagged words on Google, YouTube, Bing, DuckDuckGo, Tokopedia</span>
+                </div>
+              </div>
+              <label class="lim-input">
+                <input type="number" id="lim-negative" min="0" max="100" step="1" value="1">
+                <span class="muted">searches / day</span>
+              </label>
+              <span class="lim-fixed muted small"><i data-lucide="bell"></i>No (alerts only)</span>
+              <span class="muted small">1 search left · limit reached</span>
+            </div>
+
+            <div class="lim-row">
+              <div class="lim-cat">
+                <span class="lim-ico" style="color:#257de0"><i data-lucide="shuffle"></i></span>
+                <div>
+                  <b>Tab hopping</b>
+                  <span class="muted small">Minimum time-weighted focus span across stretches</span>
+                </div>
+              </div>
+              <label class="lim-input">
+                <input type="number" id="lim-focus" min="0" max="240" step="1" value="5">
+                <span class="muted">min focus span</span>
+              </label>
+              <span class="lim-fixed muted small"><i data-lucide="bell"></i>No (alerts only)</span>
+              <span class="muted small">Limit reached (once span drops below target)</span>
+            </div>
+
+            <div class="lim-row">
+              <div class="lim-cat">
+                <span class="lim-ico"><i data-lucide="volume-2"></i></span>
+                <div>
+                  <b>Maximum audio level</b>
+                  <span class="muted small">Windows volume slider for the default output</span>
+                </div>
+              </div>
+              <label class="lim-input">
+                <input type="number" id="lim-audio" min="0" max="100" step="1" value="0" aria-label="Maximum audio level in percent">
+                <span class="muted">%</span>
+              </label>
+              <span class="lim-fixed muted small"><i data-lucide="bell"></i>No (alerts only)</span>
+              <span class="muted small">Alerts above the limit. Lower the volume to re-arm.</span>
+            </div>
+
+            <div class="lim-row">
+              <div class="lim-cat">
+                <span class="lim-ico"><i data-lucide="audio-waveform"></i></span>
+                <div>
+                  <b>Minimum loud frames</b>
+                  <span class="muted small">How many frames must reach the sound threshold</span>
+                </div>
+              </div>
+              <label class="lim-input">
+                <input type="number" id="lim-loud-frames" min="1" max="100" step="1" value="4" required aria-label="Minimum loud frames">
+                <span class="muted">frames</span>
+              </label>
+              <span class="lim-fixed muted small"><i data-lucide="mic"></i>Loud sound detection</span>
+              <span class="muted small">Each frame is 100 ms. Higher values need longer bursts.</span>
+            </div>
+
+            <div class="lim-row">
+              <div class="lim-cat">
+                <span class="lim-ico"><i data-lucide="sliders-horizontal"></i></span>
+                <div>
+                  <b>Loud sound threshold</b>
+                  <span class="muted small">Peak level measured by the microphone</span>
+                </div>
+              </div>
+              <label class="lim-input">
+                <input type="number" id="lim-loud-db" min="-70" max="0" step="1" value="-18" required aria-label="Loud sound threshold in dBFS">
+                <span class="muted">dBFS peak</span>
+              </label>
+              <span class="lim-fixed muted small"><i data-lucide="bell"></i>No (alerts only)</span>
+              <span class="muted small">Lower values make the detector more sensitive.</span>
+            </div>
+          </div>
+
+          <footer class="cfg-foot">
+            <span class="muted small" id="saveStatus">Want to preview a popup? Open the <a href="simulator">Simulator</a>.</span>
+            <button type="submit" class="btn" id="saveBtn"><i data-lucide="check"></i>Save limits</button>
+          </footer>
+        </form>
+      </section>
+
+      <section class="cfg-card" aria-labelledby="voice-heading">
+        <header class="cfg-head">
+          <div>
+            <h2 id="voice-heading">Loud sound detection</h2>
+            <p class="muted small">Shows a popup for loud sounds picked up by the microphone. Pauses when the PC is locked or the screen is off.</p>
+          </div>
+          <span class="mono muted" id="voiceCount"></span>
+        </header>
+
+        <div id="voiceList" class="voice-list">
+          <p class="muted small voice-empty">Loading PCs…</p>
+        </div>
+
+        <div id="voiceEventsWrap" class="voice-events hidden">
+          <div class="voice-ev-head">Recent triggers</div>
+          <ul id="voiceEvents" class="list"></ul>
+        </div>
+
+        <footer class="cfg-foot">
+          <span class="muted small" id="voiceStatus">CC saves trigger times and levels without storing audio.</span>
+        </footer>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script src="shell.js"></script>
+<script src="limits.js"></script>
+</body>
+</html>

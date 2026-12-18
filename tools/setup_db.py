@@ -71,7 +71,10 @@ def main():
                                ("devices", "act_seen", "ALTER TABLE devices ADD COLUMN act_seen INTEGER"),
                                ("devices", "rbx_id", "ALTER TABLE devices ADD COLUMN rbx_id INTEGER"),
                                ("devices", "rbx_seen", "ALTER TABLE devices ADD COLUMN rbx_seen INTEGER"),
-                               ("devices", "checkin", "ALTER TABLE devices ADD COLUMN checkin INTEGER NOT NULL DEFAULT 0")):
+                               ("devices", "checkin", "ALTER TABLE devices ADD COLUMN checkin INTEGER NOT NULL DEFAULT 0"),
+                               ("devices", "voice_detect", "ALTER TABLE devices ADD COLUMN voice_detect INTEGER NOT NULL DEFAULT 0"),
+                               ("devices", "voice_debug", "ALTER TABLE devices ADD COLUMN voice_debug INTEGER NOT NULL DEFAULT 0"),
+                               ("checkins", "chip_labels", "ALTER TABLE checkins ADD COLUMN chip_labels TEXT NOT NULL DEFAULT ''")):
         cols = need(api("POST", f"/accounts/{account}/d1/database/{db_id}/query", token, {"sql": f"PRAGMA table_info({table})"}), f"Reading {table}")
         if column not in {c["name"] for c in cols[0]["results"]}:
             need(api("POST", f"/accounts/{account}/d1/database/{db_id}/query", token, {"sql": ddl}), f"Adding {table}.{column}")

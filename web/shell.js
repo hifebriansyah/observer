@@ -7,6 +7,11 @@
   const nav = [
     { page: 'devices', href: './', icon: 'monitor', label: 'Devices' },
     { page: 'brainrot', href: 'behavior', icon: 'brain', label: 'Report' },
+    { page: 'medal', href: 'medal', icon: 'medal', label: 'Medal' },
+    { page: 'reward', href: 'reward', icon: 'gift', label: 'Reward' },
+    { page: 'limits', href: 'limits', icon: 'sliders-horizontal', label: 'Limits' },
+    { page: 'achievements', href: 'achievements', icon: 'award', label: 'Achievements' },
+    { page: 'simulator', href: 'simulator', icon: 'flask-conical', label: 'Simulator' },
     { page: 'flags', href: 'flags', icon: 'flag', label: 'Flags' },
   ];
   const cur = (n) => (n.page === page ? ' on" aria-current="page' : '');

@@ -33,12 +33,31 @@ if (!cols.has("act_id")) {
 }
 
 if (!cols.has("checkin")) sq.exec("ALTER TABLE devices ADD COLUMN checkin INTEGER NOT NULL DEFAULT 0");
+if (!cols.has("voice_detect")) sq.exec("ALTER TABLE devices ADD COLUMN voice_detect INTEGER NOT NULL DEFAULT 0");
+if (!cols.has("voice_debug")) sq.exec("ALTER TABLE devices ADD COLUMN voice_debug INTEGER NOT NULL DEFAULT 0");
+sq.exec(`CREATE TABLE IF NOT EXISTS voice_events (device TEXT NOT NULL, ts INTEGER NOT NULL, peak_db REAL NOT NULL,
+  duration_ms INTEGER NOT NULL, app TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', PRIMARY KEY (device, ts))`);
+sq.exec("CREATE INDEX IF NOT EXISTS voice_events_ts ON voice_events(ts DESC)");
 sq.exec(`CREATE TABLE IF NOT EXISTS checkins (device TEXT NOT NULL, day TEXT NOT NULL, ts INTEGER NOT NULL, status TEXT NOT NULL,
-  chips TEXT NOT NULL DEFAULT '', mood INTEGER, school TEXT NOT NULL DEFAULT '', PRIMARY KEY (device, ts))`);
+  chips TEXT NOT NULL DEFAULT '', mood INTEGER, school TEXT NOT NULL DEFAULT '', chip_labels TEXT NOT NULL DEFAULT '', PRIMARY KEY (device, ts))`);
+const cCols = new Set(sq.prepare("PRAGMA table_info(checkins)").all().map((c) => c.name));
+if (!cCols.has("chip_labels")) sq.exec("ALTER TABLE checkins ADD COLUMN chip_labels TEXT NOT NULL DEFAULT ''");
+sq.exec(`CREATE TABLE IF NOT EXISTS daily_snapshots (
+  device TEXT NOT NULL, day TEXT NOT NULL, rules_version TEXT NOT NULL, built_at INTEGER NOT NULL,
+  total_secs INTEGER NOT NULL DEFAULT 0, rot_secs INTEGER NOT NULL DEFAULT 0, games_secs INTEGER NOT NULL DEFAULT 0,
+  video_secs INTEGER NOT NULL DEFAULT 0, social_secs INTEGER NOT NULL DEFAULT 0, work_secs INTEGER NOT NULL DEFAULT 0,
+  learn_secs INTEGER NOT NULL DEFAULT 0, chat_secs INTEGER NOT NULL DEFAULT 0, music_secs INTEGER NOT NULL DEFAULT 0,
+  other_secs INTEGER NOT NULL DEFAULT 0, stretch_count INTEGER NOT NULL DEFAULT 0, first_ts INTEGER,
+  focus_median INTEGER NOT NULL DEFAULT 0, focus_buckets TEXT NOT NULL DEFAULT '[]', focus_hist TEXT NOT NULL DEFAULT '[]',
+  bedtime_secs INTEGER NOT NULL DEFAULT 0, neg_searches INTEGER NOT NULL DEFAULT 0, pos_searches INTEGER NOT NULL DEFAULT 0,
+  other_searches INTEGER NOT NULL DEFAULT 0, longest_streak INTEGER NOT NULL DEFAULT 0, longest_streak_start INTEGER,
+  hourly TEXT NOT NULL DEFAULT '[]', tops TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (device, day))`);
+sq.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated INTEGER NOT NULL)`);
 
 sq.exec(`CREATE TABLE IF NOT EXISTS youtube_videos (video_id TEXT PRIMARY KEY, channel TEXT NOT NULL DEFAULT '',
   channel_url TEXT NOT NULL DEFAULT '', fetched INTEGER NOT NULL)`);
 sq.exec("CREATE INDEX IF NOT EXISTS activity_device_seen ON activity(device, last_seen)");
+sq.exec(fs.readFileSync(path.join(CC, "db", "schema.sql"), "utf8"));
 
 // A D1-shaped wrapper: prepare().bind().all()/first()/run() and batch().
 const run = (s) => {
@@ -57,9 +76,12 @@ const DB = {
   },
 };
 
-// The Worker module, with its bundled text files left empty (only the two API functions are used).
-const src = fs.readFileSync(path.join(CC, "worker", "cc.js"), "utf8").replace(/^import (\w+) from .*$/gm, 'const $1 = "";')
-  + "\nexport { devices, behavior };";
+// The Worker module, importing the real web/rules.js and leaving static asset imports empty.
+const rulesUrl = new URL("../web/rules.js", import.meta.url).href;
+const src = fs.readFileSync(path.join(CC, "worker", "cc.js"), "utf8")
+  .replace(/^import \{([^}]+)\} from "\.\/rules\.js";$/m, `import {$1} from ${JSON.stringify(rulesUrl)};`)
+  .replace(/^import (\w+) from .*$/gm, 'const $1 = "";')
+  + "\nexport { devices, behavior, getLimits, getAchievements, getSimulator, getPcProgress };";
 const W = await import(`data:text/javascript;base64,${Buffer.from(src).toString("base64")}`);
 const env = { DB };
 const user = { email: OWNER, name: OWNER, picture: null };
@@ -70,6 +92,11 @@ http.createServer(async (req, res) => {
   try {
     if (req.method === "GET" && url.pathname === "/api/devices") out = await W.devices(env, url, user);
     else if (req.method === "GET" && url.pathname === "/api/behavior") out = await W.behavior(env, url, user);
+    else if (req.method === "GET" && url.pathname === "/api/limits") out = await W.getLimits(env, user);
+    else if (req.method === "GET" && url.pathname === "/api/achievements") out = await W.getAchievements(env, user);
+    else if (req.method === "GET" && ["/api/medal", "/api/reward"].includes(url.pathname)) out = await W.getPcProgress(env, url, user);
+    else if (req.method === "GET" && url.pathname === "/api/simulator") out = await W.getSimulator(env, user);
+    else if (req.method === "GET" && url.pathname === "/api/me") out = new Response(JSON.stringify({ me: { email: OWNER } }), { status: 200 });
     else out = new Response(JSON.stringify({ error: "Read-only local copy: commands and changes are off until Cloudflare's database is back." }), { status: 503 });
   } catch (e) {
     console.error(e);

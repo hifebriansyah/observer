@@ -189,7 +189,14 @@ function card(d, now) {
       const isLive = i === 0 && now - x.last_seen < LIVE_SECONDS;
       return `<li class="li"><span class="v">${esc(x.name || 'Game ' + x.place_id)}</span><span class="r ${isLive ? 'live' : ''}">${isLive ? 'playing now' : `${duration(Math.max(60, x.last_seen - x.started))} · ${ago(x.started, now)}`}</span></li>`;
     }).join('')}</ul></div>` : '';
-  const focus = `<section class="box"><div class="part"><h3>Focus</h3>${focusNow}</div>${apps}${recent}${browser}${roblox}</section>`;
+  const vEvents = (d.voice_events || []).slice(0, MAX_ITEMS);
+  const voice = vEvents.length ? `<div class="part"><h3>Voice alerts</h3><ul class="list">${
+    vEvents.map((v) => {
+      const app = [v.app, v.detail].filter(Boolean).join(' — ');
+      const dur = `${(Number(v.duration_ms || 0) / 1000).toFixed(1)}s`;
+      return `<li class="li"><span class="v" title="${esc(app)}">Loud sound · ${Math.round(Number(v.peak_db || 0))} dBFS · ${dur}${app ? ` <span class="muted">(${esc(app)})</span>` : ''}</span><span class="r">${ago(v.ts, now)}</span></li>`;
+    }).join('')}</ul></div>` : '';
+  const focus = `<section class="box"><div class="part"><h3>Focus</h3>${focusNow}</div>${apps}${recent}${browser}${roblox}${voice}</section>`;
 
   // Commands sent from here, and what came back.
   const actIcon = { pending: 'clock', sent: 'loader', done: 'circle-check', failed: 'circle-x' };
@@ -233,12 +240,12 @@ function card(d, now) {
 
 // The lists the page already holds per device. Each poll sends the newest id/time of each list (a cursor) and the API returns only
 // rows from there on (d.inc), so a poll reads a handful of database rows instead of whole tables (D1 free plan: 5M reads a day).
-const ACTIVITY_KEEP = 60, MEDIA_KEEP = 15;
+const ACTIVITY_KEEP = 60, MEDIA_KEEP = 15, VOICE_KEEP = 10;
 let store = {};
 function cursorQuery() {
   const c = {};
   for (const [id, s] of Object.entries(store)) {
-    c[id] = [s.activity[0]?.id || 0, s.media_history[0]?.ts || 0, s.roblox_history[0]?.id || 0, s.history[s.history.length - 1]?.ts || 0];
+    c[id] = [s.activity[0]?.id || 0, s.media_history[0]?.ts || 0, s.roblox_history[0]?.id || 0, s.history[s.history.length - 1]?.ts || 0, s.voice_events[0]?.ts || 0];
   }
   return Object.keys(c).length ? `?cur=${encodeURIComponent(JSON.stringify(c))}` : '';
 }
@@ -247,16 +254,21 @@ function mergeLists(data) {
     const ids = new Set(fresh.map((x) => x.id));
     return [...fresh, ...old.filter((x) => !ids.has(x.id))].sort((a, b) => b.id - a.id).slice(0, n);
   };
+  const byTs = (fresh, old, n) => {
+    const seen = new Set(fresh.map((x) => x.ts));
+    return [...fresh, ...old.filter((x) => !seen.has(x.ts))].sort((a, b) => b.ts - a.ts).slice(0, n);
+  };
   const next = {};
   for (const d of data.devices) {
     const s = store[d.id];
     const lists = !d.inc || !s
-      ? { activity: d.activity || [], media_history: d.media_history || [], roblox_history: d.roblox_history || [], history: d.history || [] }
+      ? { activity: d.activity || [], media_history: d.media_history || [], roblox_history: d.roblox_history || [], history: d.history || [], voice_events: d.voice_events || [] }
       : {
         activity: byId(d.activity || [], s.activity, ACTIVITY_KEEP),
         roblox_history: byId(d.roblox_history || [], s.roblox_history, MEDIA_KEEP),
         media_history: [...(d.media_history || []), ...s.media_history].slice(0, MEDIA_KEEP),
         history: [...s.history, ...(d.history || [])].filter((p) => p.ts > data.now - 3600),
+        voice_events: byTs(d.voice_events || [], s.voice_events || [], VOICE_KEEP),
       };
     next[d.id] = lists;
     Object.assign(d, lists);
@@ -321,12 +333,13 @@ function openMenu(btn, dev) {
   menuDev = dev.id;
   menu.innerHTML = `<button type="button" role="menuitem" data-cmd="rename">${icon('pencil')}Rename</button>
     <button type="button" role="menuitem" class="danger" data-cmd="delete">${icon('trash-2')}Remove</button>`;
-  lucide.createIcons();
+  lucide.createIcons({ root: menu });
   menu.classList.remove('hidden');
   const r = btn.getBoundingClientRect();
-  menu.style.top = `${r.bottom + 4}px`;
+  const top = r.bottom + 4 + menu.offsetHeight > window.innerHeight ? Math.max(8, r.top - menu.offsetHeight - 4) : r.bottom + 4;
+  menu.style.top = `${top}px`;
   menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
-  menu.querySelector('button').focus();
+  menu.querySelector('button').focus({ preventScroll: true });
 }
 menu.addEventListener('click', (e) => {
   const b = e.target.closest('[data-cmd]');
@@ -389,7 +402,7 @@ grid.addEventListener('click', (e) => {
   const id = b.dataset.id;
   const dev = devicesById[id];
   switch (b.dataset.act) {
-    case 'manage': openMenu(b, dev); break;
+    case 'manage': e.stopPropagation(); openMenu(b, dev); break;
     case 'app': appDialog(dev, b.dataset.proc, b.dataset.name); break;
     case 'launcher': launcherDialog(dev); break;
     case 'media': sendCommand(id, 'media', b.dataset.arg); break;

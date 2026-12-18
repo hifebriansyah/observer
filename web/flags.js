@@ -1,5 +1,11 @@
 // Flags: the rules from rules.js shown as lists per category (sites, apps, title words), and a box that runs classify() on a
 // title so you can see which category it lands in and which word or site decided it. Nothing is loaded from the server.
+import {
+  CATS, ENT, NEUTRAL, CAT, SLANG, STUDY, KNOWLEDGE, GAME_WORDS, SHORT_HOSTS, SOCIAL_HOSTS, VIDEO_HOSTS, GAME_HOSTS,
+  MUSIC_HOSTS, MUSIC_APPS, MUSIC_TITLE, CHAT_HOSTS, WORK_HOSTS, SCHOOL_HOSTS, GAME_APPS, CHAT_APPS, SHORT_APPS,
+  SOCIAL_APPS, VIDEO_APPS, WORK_APPS, CHANNELS, channelCat, classify, SEARCH_SITES, FLAGS, flagOf, SCHOOL_WORDS, isPositive,
+} from './rules.js';
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -114,3 +120,6 @@ function check() {
 document.getElementById('tText').addEventListener('input', check);
 check();
 if (window.lucide) lucide.createIcons();
+
+// The sidebar's initial: this page makes no other API call, so ask who is signed in.
+fetch('api/me').then((r) => (r.ok ? r.json() : null)).then((d) => { if (d?.me) ccShell.setMe(d.me.email); }).catch(() => {});

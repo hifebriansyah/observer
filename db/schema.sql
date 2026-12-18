@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS devices (
   act_seen INTEGER,  -- its last_seen only when it ends, so a report that changes nothing writes this row alone
   rbx_id INTEGER,    -- the same for the running Roblox session
   rbx_seen INTEGER,
-  checkin INTEGER NOT NULL DEFAULT 0  -- 1: the agent asks the morning check-in on this PC (set on the Report page)
+  checkin INTEGER NOT NULL DEFAULT 0,      -- 1: the agent asks the morning check-in on this PC (set on the Report page)
+  voice_detect INTEGER NOT NULL DEFAULT 0,  -- 1: local scream detector enabled on this PC (set on the Limits page)
+  voice_debug INTEGER NOT NULL DEFAULT 0    -- when Debug was last picked, 0: off. The PC shows its mic debug window (in its memory only; Limits page)
 );
 
 -- CPU %, memory %, CPU and GPU temperature, one row a minute per device, kept 24 hours.
@@ -116,6 +118,77 @@ CREATE TABLE IF NOT EXISTS checkins (
   chips TEXT NOT NULL DEFAULT '',
   mood INTEGER,
   school TEXT NOT NULL DEFAULT '',
+  chip_labels TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (device, ts)
 );
 CREATE INDEX IF NOT EXISTS checkins_device_day ON checkins(device, day);
+
+-- Daily snapshots: one cached summary row per PC per Jakarta check-in day (05:00 to 05:00 WIB).
+-- Raw activity/media stays forever so snapshots can be rebuilt whenever rules_version changes.
+CREATE TABLE IF NOT EXISTS daily_snapshots (
+  device TEXT NOT NULL,
+  day TEXT NOT NULL,
+  rules_version TEXT NOT NULL,
+  built_at INTEGER NOT NULL,
+  total_secs INTEGER NOT NULL DEFAULT 0,
+  rot_secs INTEGER NOT NULL DEFAULT 0,
+  games_secs INTEGER NOT NULL DEFAULT 0,
+  video_secs INTEGER NOT NULL DEFAULT 0,
+  social_secs INTEGER NOT NULL DEFAULT 0,
+  work_secs INTEGER NOT NULL DEFAULT 0,
+  learn_secs INTEGER NOT NULL DEFAULT 0,
+  chat_secs INTEGER NOT NULL DEFAULT 0,
+  music_secs INTEGER NOT NULL DEFAULT 0,
+  other_secs INTEGER NOT NULL DEFAULT 0,
+  stretch_count INTEGER NOT NULL DEFAULT 0,
+  first_ts INTEGER,
+  focus_median INTEGER NOT NULL DEFAULT 0,
+  focus_buckets TEXT NOT NULL DEFAULT '[]',
+  focus_hist TEXT NOT NULL DEFAULT '[]',
+  bedtime_secs INTEGER NOT NULL DEFAULT 0,
+  neg_searches INTEGER NOT NULL DEFAULT 0,
+  pos_searches INTEGER NOT NULL DEFAULT 0,
+  other_searches INTEGER NOT NULL DEFAULT 0,
+  longest_streak INTEGER NOT NULL DEFAULT 0,
+  longest_streak_start INTEGER,
+  hourly TEXT NOT NULL DEFAULT '[]',
+  tops TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (device, day)
+);
+
+-- Shared owner settings (JSON): 'limits' (global limits/lock for all PCs) and 'achievements' (morning check-in options).
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated INTEGER NOT NULL
+);
+
+-- Voice detector triggers (local scream detection on the PC): sent only when sustained screaming is detected.
+-- Primary key (device, ts) deduplicates retries. Kept until the device is deleted.
+CREATE TABLE IF NOT EXISTS voice_events (
+  device TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  peak_db REAL NOT NULL,
+  duration_ms INTEGER NOT NULL,
+  app TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (device, ts)
+);
+CREATE INDEX IF NOT EXISTS voice_events_ts ON voice_events(ts DESC);
+
+-- Record the earnings used for redemption so later snapshot revisions cannot claw back spent points.
+CREATE TABLE IF NOT EXISTS reward_accounts (
+  device TEXT PRIMARY KEY,
+  productive_seconds INTEGER NOT NULL,
+  medals TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reward_redemptions (
+  device TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  reward TEXT NOT NULL,
+  cost INTEGER NOT NULL CHECK (cost > 0),
+  ts INTEGER NOT NULL,
+  PRIMARY KEY (device, request_id)
+);
+CREATE INDEX IF NOT EXISTS reward_redemptions_device_ts ON reward_redemptions(device, ts DESC);
